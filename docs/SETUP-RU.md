@@ -195,6 +195,11 @@ git push origin main
 GitHub → **Actions** → workflow **Deploy Mini App to GitHub Pages** должен
 стать зелёным. URL страницы: `https://<username>.github.io/<repo>/`.
 
+> Если workflow падает на шаге **Setup Pages** с ошибкой вида
+> «Get Pages site failed», значит Pages ещё не включён: **Settings → Pages →
+> Source: GitHub Actions**, после чего перезапустите workflow
+> (**Re-run all jobs**).
+
 > Если репозиторий приватный на free-плане, GitHub Pages может быть недоступен.
 > Сделайте репозиторий публичным или используйте другой хостинг статики.
 

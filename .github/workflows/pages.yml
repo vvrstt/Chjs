@@ -27,6 +27,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Setup Pages
         uses: actions/configure-pages@v5
+        # Без включённого Pages в Settings → Pages шаг падает:
+        # "Get Pages site failed. Please verify that the repository has Pages enabled".
+        # Включите Pages (Source: GitHub Actions) и перезапустите workflow.
       - name: Upload frontend
         uses: actions/upload-pages-artifact@v3
         with:
