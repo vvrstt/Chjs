@@ -69,6 +69,13 @@ html[data-theme="dark"] {
   box-sizing: border-box;
 }
 
+/* Атрибут hidden должен побеждать любой display из классов (.notice, .loading,
+   .status-pill и т.п. задают display: flex/grid/inline-*). Без этого правила
+   скрытые плашки ошибок и оверлеи загрузки остаются видны. */
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   margin: 0;
