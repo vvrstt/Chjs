@@ -1,5 +1,6 @@
 """Тесты скоринга и статистики: чистые функции, без Telethon-сети."""
 
+import os
 from datetime import datetime, timedelta, timezone
 
 from backend.analyzer import (
@@ -15,10 +16,12 @@ from backend.analyzer import (
 def make_analyzer() -> TelegramAnalyzer:
     """Инстанс без подключения к сети: client создаётся, но не используется."""
 
+    # StringSession("") — валидная пустая строка (как после StringSession()).
+    # Без TELEGRAM_TESTS=1 и TELETHON_SESSION тесты не трогают сеть.
     return TelegramAnalyzer(
-        api_id=1,
-        api_hash="0" * 32,
-        session_string="",
+        api_id=int(os.getenv("API_ID", "1")),
+        api_hash=os.getenv("API_HASH", "0" * 32),
+        session_string=os.getenv("TELETHON_SESSION", ""),
         posts_limit=50,
         participants_limit=100,
     )

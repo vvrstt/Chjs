@@ -11,6 +11,10 @@ MVP Mini App, который показывает охваты, вовлечён
 Никаких `pandas`/`numpy`, никаких `.session`-файлов и SQLite: Telethon
 работает через `StringSession` из переменной окружения, кэш — в памяти.
 
+> **С чего начать:** пошаговая инструкция «запустить всё с нуля» —
+> **[docs/SETUP-RU.md](docs/SETUP-RU.md)**. Локальная разработка и отладка —
+> **[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)**. Ниже — краткая версия.
+
 ---
 
 ## Структура проекта
@@ -24,6 +28,7 @@ Chjs/
 │   ├── config.py             # настройки из .env / переменных Render
 │   ├── bot.py                # aiogram: /start, /help, меню Mini App, вебхук
 │   ├── generate_session.py   # локальный скрипт получения StringSession
+│   ├── dev_init_data.py      # подписанная initData для локальных тестов API
 │   ├── requirements.txt
 │   ├── runtime.txt
 │   ├── .env.example
@@ -33,6 +38,9 @@ Chjs/
 │   ├── style.css
 │   ├── app.js
 │   └── config.js             # API_BASE_URL вашего Render-сервиса
+├── docs/
+│   ├── SETUP-RU.md           # запуск проекта с нуля, чек-лист, диагностика
+│   └── DEVELOPMENT.md        # локальная разработка
 ├── .github/workflows/
 │   ├── pages.yml             # авто-деплой frontend/ на GitHub Pages
 │   └── backend-ci.yml        # тесты бэкенда
@@ -130,9 +138,17 @@ Chjs/
 Локальная проверка без Telegram:
 
 ```bash
-cd frontend && python -m http.server 8000
-# и бэкенд с SERVE_FRONTEND=true, либо укажите ?api=http://localhost:8000
+# вариант 1: бэкенд сам раздаёт frontend/ (из папки backend/)
+SERVE_FRONTEND=true uvicorn main:app --port 8000
+# → http://localhost:8000/app/?api=same
+
+# вариант 2: отдельный статический сервер
+cd frontend && python -m http.server 3000
+# → http://localhost:3000/?api=http://localhost:8000
 ```
+
+В браузере нет `initData`, поэтому API ответит `401` — это ожидаемо.
+Для отладки запросов используйте `python backend/dev_init_data.py --curl "@durov"`.
 
 ---
 
@@ -244,6 +260,9 @@ uvicorn main:app --reload --port 8000   # SERVE_FRONTEND=true для разда�
 
 Тесты не ходят в сеть: проверяются нормализация ссылок, формулы ER/CV,
 скоринг, подпись `initData` и rate limiter.
+
+Полная инструкция по локальному запуску, отладке `initData` и типичным
+ошибкам — [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ---
 
