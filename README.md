@@ -133,8 +133,10 @@ Chjs/
    ```
 
 2. GitHub → **Settings → Pages → Build and deployment → Source: GitHub Actions**
-   (workflow `pages.yml` уже в репозитории) — или выберите «Deploy from a branch»:
-   ветка `main`, папка `/frontend`.
+   — workflow `pages.yml` сам публикует папку `frontend/`.
+   Режим «Deploy from a branch» здесь **не подходит**: он предлагает только
+   `/` и `/docs`, а Mini App лежит в `frontend/`. Если оставить `/ (root)`,
+   сайт вернёт 404 — в корне репозитория нет `index.html`.
 3. Получите URL вида `https://<user>.github.io/<repo>/` и пропишите его в Render
    как `WEBAPP_URL` (без слэша на конце), затем перезапустите сервис.
 4. @BotFather → `/mybots` → ваш бот → **Bot Settings → Menu Button** (или
