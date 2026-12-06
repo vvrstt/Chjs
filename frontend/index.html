@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" content="#2481cc" />
+  <title>Chjs — проверка Telegram-каналов</title>
+  <meta name="description" content="Анализ Telegram-каналов, чатов и ботов: охваты, ER, качество аудитории и риск накрутки." />
+  <!-- Telegram WebApp SDK -->
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app" id="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand__logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12c0 4.4-4 8-9 8-1.2 0-2.4-.2-3.4-.6L4 21l1.3-3.3C4.3 16.2 3 14.2 3 12c0-4.4 4-8 9-8s9 3.6 9 8Z"/>
+            <path d="M8.5 12h.01M12 12h.01M15.5 12h.01"/>
+          </svg>
+        </div>
+        <div class="brand__text">
+          <h1>Chjs</h1>
+          <p>Антинакрутка для Telegram</p>
+        </div>
+      </div>
+      <div class="status-pill" id="statusPill" hidden>
+        <span class="status-pill__dot"></span>
+        <span id="statusPillText">Онлайн</span>
+      </div>
+    </header>
+
+    <main class="content">
+      <section class="search-card" aria-label="Проверка ссылки">
+        <label class="search-card__label" for="targetInput">Ссылка на канал, чат или бота</label>
+        <form class="search" id="searchForm" autocomplete="off" novalidate>
+          <div class="search__field">
+            <svg class="search__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7"/>
+              <path d="m20 20-3.2-3.2"/>
+            </svg>
+            <input
+              id="targetInput"
+              class="search__input"
+              type="text"
+              inputmode="url"
+              placeholder="@username или t.me/..."
+              spellcheck="false"
+              autocapitalize="off"
+              autocorrect="off"
+              maxlength="512"
+              aria-describedby="inputHint"
+            />
+            <button type="button" class="search__clear" id="clearBtn" aria-label="Очистить" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
+          </div>
+          <button type="submit" class="btn btn--primary" id="analyzeBtn">
+            <span class="btn__label">Проверить</span>
+            <span class="btn__spinner" aria-hidden="true"></span>
+          </button>
+        </form>
+        <p class="search-card__hint" id="inputHint">
+          Поддерживаются <code>@durov</code>, <code>https://t.me/telegram</code> и <code>t.me/+invite</code>
+        </p>
+        <div class="chips" id="chips" aria-label="Примеры">
+          <button type="button" class="chip" data-target="@durov">@durov</button>
+          <button type="button" class="chip" data-target="@telegram">@telegram</button>
+          <button type="button" class="chip" data-target="@BotFather">@BotFather</button>
+        </div>
+      </section>
+
+      <div class="notice notice--error" id="errorBox" role="alert" hidden>
+        <div class="notice__icon" aria-hidden="true">!</div>
+        <div class="notice__body">
+          <strong class="notice__title" id="errorTitle">Ошибка</strong>
+          <p class="notice__text" id="errorText"></p>
+        </div>
+        <button type="button" class="notice__close" id="errorClose" aria-label="Закрыть">&times;</button>
+      </div>
+
+      <section class="loading" id="loading" aria-live="polite" hidden>
+        <div class="loading__spinner" aria-hidden="true"></div>
+        <p class="loading__title" id="loadingTitle">Собираем данные из Telegram…</p>
+        <p class="loading__text">Проверяем посты, реакции и аудиторию. Обычно 3–10 секунд.</p>
+      </section>
+
+      <section class="empty" id="emptyState">
+        <div class="empty__art" aria-hidden="true">
+          <div class="empty__ring"></div>
+          <div class="empty__score">?</div>
+        </div>
+        <h2>Проверьте канал перед рекламой</h2>
+        <p>Chjs оценит охваты, вовлечённость и качество аудитории, а затем покажет риск накрутки по шкале от 0 до 100.</p>
+        <ul class="empty__list">
+          <li><span aria-hidden="true">📈</span> Средние просмотры, ER и частота постинга</li>
+          <li><span aria-hidden="true">🧠</span> Аномалии в статистике постов</li>
+          <li><span aria-hidden="true">👥</span> Качество аудитории чатов</li>
+        </ul>
+      </section>
+
+      <section class="result" id="result" aria-live="polite" hidden>
+        <!-- Карточка ресурса -->
+        <article class="card hero" id="heroCard">
+          <div class="hero__top">
+            <div class="avatar" id="heroAvatar" aria-hidden="true">?</div>
+            <div class="hero__head">
+              <div class="hero__badges" id="heroBadges"></div>
+              <h2 class="hero__title" id="heroTitle">—</h2>
+              <a class="hero__link" id="heroLink" target="_blank" rel="noopener" hidden>@username</a>
+            </div>
+          </div>
+          <p class="hero__description" id="heroDescription" hidden></p>
+          <div class="hero__meta" id="heroMeta"></div>
+          <div class="hero__actions">
+            <button type="button" class="btn btn--ghost" id="shareBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7"/><path d="M16 6l-4-4-4 4"/><path d="M12 2v14"/></svg>
+              <span>Скопировать отчёт</span>
+            </button>
+            <button type="button" class="btn btn--ghost" id="retryBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3.2-6.9"/><path d="M21 3v6h-6"/></svg>
+              <span>Обновить</span>
+            </button>
+          </div>
+        </article>
+
+        <!-- Риск накрутки -->
+        <article class="card risk" id="riskCard">
+          <div class="card__head">
+            <h3>Риск накрутки</h3>
+            <span class="badge" id="riskBadge">—</span>
+          </div>
+          <div class="risk__body">
+            <div class="gauge" id="riskGauge">
+              <svg viewBox="0 0 120 120" class="gauge__svg" aria-hidden="true">
+                <circle class="gauge__track" cx="60" cy="60" r="52"></circle>
+                <circle class="gauge__value" id="gaugeValue" cx="60" cy="60" r="52"></circle>
+              </svg>
+              <div class="gauge__center">
+                <span class="gauge__score" id="riskScore">0</span>
+                <span class="gauge__max">/ 100</span>
+              </div>
+            </div>
+            <div class="risk__summary">
+              <p id="riskSummary">—</p>
+              <div class="risk__scale" aria-hidden="true">
+                <span class="risk__scale-item risk__scale-item--low">0–29</span>
+                <span class="risk__scale-item risk__scale-item--medium">30–59</span>
+                <span class="risk__scale-item risk__scale-item--high">60–100</span>
+              </div>
+            </div>
+          </div>
+          <div class="signals" id="signalsList"></div>
+        </article>
+
+        <!-- Метрики -->
+        <section class="metrics-section" id="metricsSection" hidden>
+          <div class="section-head">
+            <h3>Ключевые метрики</h3>
+            <span class="section-head__meta" id="metricsMeta"></span>
+          </div>
+          <div class="metrics" id="metricsGrid"></div>
+          <div class="card chart" id="chartCard" hidden>
+            <div class="card__head">
+              <h3>Просмотры по постам</h3>
+              <span class="section-head__meta">от старых к новым</span>
+            </div>
+            <div class="chart__wrap" id="viewsChart"></div>
+          </div>
+        </section>
+
+        <!-- Качество аудитории -->
+        <section class="card audience" id="audienceCard" hidden>
+          <div class="card__head">
+            <h3>Качество аудитории</h3>
+            <span class="section-head__meta" id="audienceMeta"></span>
+          </div>
+          <div class="bars" id="audienceBars"></div>
+        </section>
+
+        <!-- Данные бота -->
+        <section class="card bot-card" id="botCard" hidden>
+          <div class="card__head">
+            <h3>Данные бота</h3>
+          </div>
+          <p class="bot-card__description" id="botDescription"></p>
+          <ul class="commands" id="botCommands"></ul>
+        </section>
+
+        <!-- Заметки -->
+        <section class="card notes" id="notesCard" hidden>
+          <div class="card__head">
+            <h3>Что учесть</h3>
+          </div>
+          <ul class="notes__list" id="notesList"></ul>
+          <p class="footer-meta" id="footerMeta"></p>
+        </section>
+      </section>
+    </main>
+
+    <footer class="bottom">
+      <p>Chjs · оценка риск-факторов накрутки. Не является юридическим заключением.</p>
+    </footer>
+  </div>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
