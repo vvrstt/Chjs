@@ -175,33 +175,59 @@ python generate_session.py
 Пока бэкенда нет — это нормально: страница откроется, но проверка будет
 ругаться «API не настроен».
 
-### 3.1. Включите Pages
+### 3.1. Выберите источник публикации
 
-GitHub → ваш репозиторий → **Settings** → **Pages**:
+**Важно:** в режиме **Deploy from a branch** GitHub показывает только папки
+`/ (root)` и `/docs` — папки `/frontend` в этом списке **нет и не будет**.
+Если у вас в выборе только root и docs, это именно тот режим.
 
-* **Source**: `GitHub Actions` (рекомендуется, workflow уже есть), **или**
-* **Source**: `Deploy from a branch` → ветка **main**, папка **`/frontend`**.
+Нужен режим **GitHub Actions**:
 
-### 3.2. Запушьте фронтенд
+1. **Settings → Pages → Build and deployment**.
+2. **Source**: смените `Deploy from a branch` на **`GitHub Actions`**.
+   (папку после этого выбирать не нужно — workflow сам публикует `frontend/`)
 
-При варианте с Actions достаточно пуша в `main`, который меняет `frontend/`:
+Если пункт `GitHub Actions` недоступен или настройки не сохраняются:
+проверьте, что вы **админ репозитория** (Settings у остальных участников нет),
+затем повторите.
 
-```bash
-git add frontend
-git commit -m "frontend"
-git push origin main
+> Уже включённый Pages с источником `/ (root)` тоже даст 404 на
+> `https://<user>.github.io/<repo>/`: в корне репозитория нет `index.html`,
+> сайт лежит в `frontend/`.
+
+### 3.2. Запустите публикацию
+
+Workflow **Deploy Mini App to GitHub Pages** уже в репозитории. Он
+запускается сам при изменениях в `frontend/`, либо вручную:
+
+GitHub → **Actions** → **Deploy Mini App to GitHub Pages** → **Run workflow**
+(ветка `main`) → **Run workflow**.
+
+Дождитесь зелёной галочки. В логах шага **Deploy** будет строка:
+
+```text
+Environment URL: https://<username>.github.io/<repo>/
 ```
 
-GitHub → **Actions** → workflow **Deploy Mini App to GitHub Pages** должен
-стать зелёным. URL страницы: `https://<username>.github.io/<repo>/`.
+> Для первых запусков в репозитории нужен хотя бы один коммит в `main`
+> с папкой `frontend/` (он уже есть после мержа PR #1).
 
-> Если workflow падает на шаге **Setup Pages** с ошибкой вида
-> «Get Pages site failed», значит Pages ещё не включён: **Settings → Pages →
-> Source: GitHub Actions**, после чего перезапустите workflow
-> (**Re-run all jobs**).
+> Если workflow падает на шаге **Setup Pages** («Get Pages site failed»):
+> либо включите Pages (Settings → Pages → Source: GitHub Actions), либо
+> оставьте `enablement: true` в `pages.yml` — он пытается включить Pages
+> автоматически, но иногда требует прав администратора.
 
-> Если репозиторий приватный на free-плане, GitHub Pages может быть недоступен.
-> Сделайте репозиторий публичным или используйте другой хостинг статики.
+### 3.2.1. Вариант без Actions (через `/docs`)
+
+Если включить Actions-режим не получается:
+
+1. Settings → Pages → Source: **Deploy from a branch** → ветка `main`,
+   папка **`/docs`**.
+2. Добавьте в `docs/` файлы Mini App — скопируйте туда `index.html`,
+   `style.css`, `app.js`, `config.js` из `frontend/`.
+   Минус: файлы придётся поддерживать в двух местах.
+
+Рекомендуемый путь всё-таки **GitHub Actions** — он не требует копирования.
 
 ### 3.3. Проверьте страницу
 
