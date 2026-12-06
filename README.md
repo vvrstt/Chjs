@@ -28,6 +28,7 @@ Chjs/
 │   ├── config.py             # настройки из .env / переменных Render
 │   ├── bot.py                # aiogram: /start, /help, меню Mini App, вебхук
 │   ├── generate_session.py   # локальный скрипт получения StringSession
+│   ├── colab_generate_session.ipynb  # то же самое с телефона (Google Colab)
 │   ├── dev_init_data.py      # подписанная initData для локальных тестов API
 │   ├── requirements.txt
 │   ├── runtime.txt
@@ -55,15 +56,20 @@ Chjs/
 `StringSession` — это единственный способ хранить авторизацию без файлов.
 Сессия создаётся **один раз на своём ПК**.
 
-1. Получите `API_ID` и `API_HASH`: <https://my.telegram.org> → *API development tools*.
-2. Установите зависимости и запустите скрипт:
+1. Получите `API_ID` и `API_HASH`: <https://my.telegram.org> → *API development tools*
+   (поле URL можно оставить пустым).
+2. Сгенерируйте сессию любым удобным способом:
 
-   ```bash
-   cd backend
-   python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
-   pip install -r requirements.txt
-   python generate_session.py
-   ```
+   * **с телефона, без ПК** — ноутбук [`backend/colab_generate_session.ipynb`](backend/colab_generate_session.ipynb)
+     в Google Colab (**Runtime → Run all**), строка также придёт в «Избранное» Telegram;
+   * **на ПК**:
+
+     ```bash
+     cd backend
+     python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+     pip install -r requirements.txt
+     python generate_session.py
+     ```
 
 3. Введите номер телефона, код из Telegram и пароль 2FA (если включён).
 4. Скопируйте напечатанную строку `1BVtsOK...` — это и есть `TELETHON_SESSION`.
