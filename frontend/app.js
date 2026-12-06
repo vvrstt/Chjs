@@ -372,6 +372,7 @@
       }
     } else {
       hide(el.loading);
+      clearInterval(state.loadingTimer);
       if (tg && tg.MainButton) {
         try {
           tg.MainButton.hideProgress();
@@ -450,6 +451,10 @@
 
   function render(data) {
     state.current = data;
+    // Сначала убираем оверлей загрузки и старую ошибку, чтобы они не
+    // накладывались на готовую карточку.
+    hide(el.loading);
+    clearError();
     hide(el.empty);
     show(el.result);
 
@@ -899,7 +904,16 @@
     setLoading(true);
     haptic("light");
 
+    let watchdog = null;
     try {
+      // Страховка: что бы ни случилось, оверлей не должен висеть дольше 75 с.
+      watchdog = setTimeout(() => {
+        if (state.loading) {
+          setLoading(false);
+          showError(new ApiError("Сервер не ответил", "Попробуйте ещё раз через несколько секунд."));
+        }
+      }, 75000);
+
       const data = await analyze(target);
       setLoading(false);
       render(data);
@@ -910,6 +924,8 @@
       show(el.empty);
       hide(el.result);
       haptic("error");
+    } finally {
+      clearTimeout(watchdog);
     }
   }
 

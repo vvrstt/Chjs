@@ -3,7 +3,8 @@
   "private": true,
   "description": "Локальные инструменты разработки Chjs (не нужны для деплоя)",
   "scripts": {
-    "check": "node --check frontend/app.js && node --check frontend/config.js"
+    "check": "node --check frontend/app.js && node --check frontend/config.js",
+    "test:ui": "node frontend/tests/hidden-check.cjs"
   },
   "devDependencies": {
     "jsdom": "^25.0.1"
