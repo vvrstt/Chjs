@@ -11,8 +11,6 @@
  *   http://localhost:8000/app/?api=same
  */
 window.CHJS_CONFIG = {
-  // ⚠️ ЗАМЕНИТЕ на URL вашего сервиса Render (Web Service → URL вверху страницы).
-  // Пример: "https://vvrstt-chjs.onrender.com". Пока здесь заглушка,
-  // Mini App покажет «Бэкенд ещё не подключён».
-  API_BASE_URL: "https://chjs-api.onrender.com"
+  // URL сервиса на Render (Web Service → адрес вверху страницы).
+  API_BASE_URL: "https://adways.onrender.com"
 };
