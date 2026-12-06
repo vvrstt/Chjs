@@ -232,8 +232,9 @@
   async function analyze(target) {
     if (state.apiBase === null) {
       throw new ApiError(
-        "API не настроен",
-        "В frontend/config.js укажите URL бэкенда на Render (API_BASE_URL) и задеплойте страницу заново."
+        "Бэкенд ещё не подключён",
+        "Укажите адрес сервиса на Render в frontend/config.js (API_BASE_URL) и запушьте изменения — " +
+          "страница обновится автоматически. Адрес виден в Render: ваш Web Service → URL."
       );
     }
 
@@ -1057,6 +1058,15 @@
   function boot() {
     initTelegram();
     bindEvents();
+
+    if (state.apiBase === null) {
+      console.warn(
+        "[Chjs] API_BASE_URL не задан: откройте frontend/config.js и укажите URL сервиса на Render.\n" +
+          "Быстрая проверка без передеплоя: добавьте к адресу страницы ?api=https://<service>.onrender.com"
+      );
+    } else {
+      console.info("[Chjs] API:", state.apiBase || "тот же origin");
+    }
     const params = new URLSearchParams(window.location.search);
     const preset = params.get("url");
     if (preset) {

@@ -356,6 +356,10 @@ curl https://<service>.onrender.com/health
 
 ### 4.5. Скажите фронтенду, где бэкенд
 
+Возьмите **URL сервиса** в Render: откройте ваш Web Service — адрес показан
+вверху страницы (например, `https://vvrstt-chjs.onrender.com`). Скопируйте
+домен **без пути** и без слэша на конце.
+
 Откройте `frontend/config.js` и замените URL:
 
 ```js

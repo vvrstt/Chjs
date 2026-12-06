@@ -11,5 +11,6 @@
  *   http://localhost:8000/app/?api=same
  */
 window.CHJS_CONFIG = {
-  API_BASE_URL: "https://chjs-api.onrender.com"
+  // URL сервиса на Render (Web Service → адрес вверху страницы).
+  API_BASE_URL: "https://adways.onrender.com"
 };
