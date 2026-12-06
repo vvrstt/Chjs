@@ -95,10 +95,42 @@ python --version        # 3.11.x
 
 ---
 
-## 2. Генерация `TELETHON_SESSION` (один раз, на своём ПК)
+## 2. Генерация `TELETHON_SESSION` (один раз)
 
 Сессия — это авторизация аккаунта без файлов `.session`. Её нельзя
-сгенерировать на Render: нужен интерактивный вход с кодом из Telegram.
+сгенерировать на Render: нужен интерактивный вход с кодом из Telegram,
+а на free-плане Render **нет shell/SSH** (Render прямо это ограничивает).
+Поэтому сессия создаётся на устройстве, где вы можете выполнить код.
+
+### Вариант A — только телефон (Google Colab)
+
+1. Откройте файл [`backend/colab_generate_session.ipynb`](../backend/colab_generate_session.ipynb)
+   в репозитории на GitHub → **Open in Colab** (или загрузите его на
+   <https://colab.research.google.com> через **File → Upload notebook**).
+2. Вторая ячейка: впишите `API_ID` и `API_HASH` (из шага 1.3) и запустите — или
+   оставьте их пустыми, тогда значения запросятся в процессе.
+3. **Runtime → Run all**, далее по подсказкам: телефон, код из Telegram,
+   пароль 2FA.
+4. Скрипт напечатает `TELETHON_SESSION` и параллельно отправит копию в
+   **«Избранное»** (Saved Messages) в Telegram — на телефоне оттуда удобно
+   скопировать строку целиком.
+5. Вставьте строку в Render (шаг 4.2) и удалите сообщение из «Избранного».
+
+> Colab-аккаунт не получает доступ к вашему Telegram: код выполняется в
+> временной виртуалке, сессия уходит только вам. Но не вводите данные на
+> чужих ноутбуках и очищайте выводы ячеек после (`Edit → Clear all outputs`).
+
+### Вариант B — телефон через Termux (Android)
+
+```bash
+pkg update && pkg install python -y
+pip install telethon python-dotenv
+python generate_session.py        # скопируйте backend/generate_session.py на телефон
+```
+
+Минус: клавиатура на телефоне, но работает без Colab и Google-аккаунта.
+
+### Вариант C — свой ПК (если появится доступ)
 
 ```bash
 cd backend
@@ -438,8 +470,8 @@ uvicorn main:app --reload --port 8000
 * **Новый код** → `git push` в `main`: Render передеплоит сервис
   (`autoDeploy: true` в `render.yaml`), Pages обновится workflow-ом.
 * **Сессия отозвана** (сменили пароль, вышли из всех сессий, Telegram
-  заблокировал аккаунт): снова шаг 2 → обновите `TELETHON_SESSION` на Render →
-  Manual Deploy.
+  заблокировал аккаунт): снова шаг 2 (можно с телефона через Colab) →
+  обновите `TELETHON_SESSION` на Render → Manual Deploy.
 * **Сменили URL Pages** (переименовали репозиторий): обновите `WEBAPP_URL`
   на Render и Menu Button у BotFather.
 * **Секреты**: `TELETHON_SESSION`, `BOT_TOKEN`, `API_HASH` не должны попадать
