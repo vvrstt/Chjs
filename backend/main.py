@@ -1,0 +1,361 @@
+"""FastAPI: /health, /api/analyze, /webhook и раздача статики Mini App.
+
+Один процесс, один asyncio event loop: FastAPI (uvicorn) + aiogram (webhook) +
+Telethon (живёт на своём фоновом loop-поте). Это укладывается в ограничения
+бесплатного Render (1 CPU / 512 MB, без фоновых воркеров).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from contextlib import asynccontextmanager
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+
+try:  # запуск и как пакет (uvicorn backend.main:app), и из backend/
+    from .analyzer import AnalyzerError, InvalidTargetError, TelegramAnalyzer, normalize_target
+except ImportError:  # pragma: no cover
+    from analyzer import AnalyzerError, InvalidTargetError, TelegramAnalyzer, normalize_target
+try:  # запуск и как пакет (uvicorn backend.main:app), и из backend/
+    from .bot import build_dispatcher, create_bot, on_bot_startup, register_webhook
+except ImportError:  # pragma: no cover
+    from bot import build_dispatcher, create_bot, on_bot_startup, register_webhook
+try:  # запуск и как пакет (uvicorn backend.main:app), и из backend/
+    from .config import FRONTEND_DIR, Settings, configure_logging
+except ImportError:  # pragma: no cover
+    from config import FRONTEND_DIR, Settings, configure_logging
+try:  # запуск и как пакет (uvicorn backend.main:app), и из backend/
+    from .security import (
+        InitDataError,
+        RateLimiter,
+        WebAppAuth,
+        extract_init_data,
+        summarize_auth,
+        validate_init_data,
+    )
+except ImportError:  # pragma: no cover
+    from security import (
+        InitDataError,
+        RateLimiter,
+        WebAppAuth,
+        extract_init_data,
+        summarize_auth,
+        validate_init_data,
+    )
+
+logger = logging.getLogger("chjs.api")
+
+STARTED_AT = time.time()
+
+
+class AnalyzeRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=512, description="@username, t.me/... или t.me/+invite")
+    init_data: str | None = Field(default=None, description="Telegram.WebApp.initData")
+    initData: str | None = Field(default=None, description="Алиас init_data для JS-клиентов")
+
+
+def _error(status: int, code: str, message: str, **extra: Any) -> JSONResponse:
+    payload: dict[str, Any] = {"ok": False, "error": {"code": code, "message": message}}
+    payload["error"].update(extra)
+    return JSONResponse(payload, status_code=status)
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or Settings.load()
+    configure_logging(settings.log_level)
+    settings.log_problems()
+
+    analyzer: TelegramAnalyzer | None = None
+    bot = None
+    dispatcher = None
+    webhook_task: asyncio.Task[bool] | None = None
+    recovery_task: asyncio.Task[None] | None = None
+    limiter = RateLimiter(settings.rate_limit_per_minute)
+    health_state: dict[str, Any] = {"telegram": "not_configured", "bot": "not_configured"}
+
+    async def ensure_analyzer(reraise: bool) -> TelegramAnalyzer | None:
+        """Идемпотентный запуск Telethon-клиента (создание + connect + auth)."""
+
+        nonlocal analyzer
+        if analyzer is not None:
+            return analyzer
+        if not settings.analyzer_ready:
+            return None
+        candidate = TelegramAnalyzer(
+            api_id=settings.api_id,
+            api_hash=settings.api_hash,
+            session_string=settings.telethon_session,
+            posts_limit=settings.posts_limit,
+            participants_limit=settings.participants_limit,
+            cache_ttl=settings.cache_ttl,
+            cache_size=settings.cache_size,
+            request_timeout=settings.request_timeout,
+        )
+        try:
+            await candidate.start()
+        except AnalyzerError as exc:
+            health_state["telegram"] = "error"
+            logger.error("Telethon не запущен: %s", exc.message)
+            await candidate.stop()
+            if reraise:
+                raise
+            return None
+        except Exception:  # noqa: BLE001
+            health_state["telegram"] = "error"
+            logger.exception("Неожиданная ошибка запуска Telethon")
+            await candidate.stop()
+            if reraise:
+                raise
+            return None
+        analyzer = candidate
+        health_state["telegram"] = "ok"
+        return analyzer
+
+    async def recover_telegram() -> None:
+        """Повторные попытки поднять клиент, если старт пришёлся на сбой сети."""
+
+        for attempt in range(1, 11):
+            await asyncio.sleep(min(60, 10 * attempt))
+            if await ensure_analyzer(reraise=False) is not None:
+                logger.info("Telethon поднят повторной попыткой (%s)", attempt)
+                return
+        logger.error("Telethon так и не поднялся — проверьте TELETHON_SESSION и доступ к api.telegram.org")
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        nonlocal analyzer, bot, dispatcher, webhook_task, recovery_task
+
+        if settings.analyzer_ready:
+            await ensure_analyzer(reraise=False)
+            if analyzer is None and health_state["telegram"] != "ok":
+                recovery_task = asyncio.create_task(recover_telegram(), name="chjs-telegram-recovery")
+        else:
+            logger.warning("Telethon пропущен: не заданы API_ID/API_HASH/TELETHON_SESSION")
+
+        if settings.bot_ready:
+            try:
+                bot = create_bot(settings.bot_token)
+                dispatcher = build_dispatcher(settings.webapp_url)
+                await dispatcher.emit_startup(bot=bot, dispatcher=dispatcher)
+                await on_bot_startup(bot, settings.webapp_url)
+                if settings.webhook_url:
+                    # В фоне: сеть на Render может подняться позже приложения.
+                    webhook_task = asyncio.create_task(
+                        register_webhook(
+                            bot,
+                            webhook_url=settings.webhook_url,
+                            secret_token=settings.webhook_secret,
+                        ),
+                        name="chjs-set-webhook",
+                    )
+                health_state["bot"] = "ok"
+            except Exception:  # noqa: BLE001
+                health_state["bot"] = "error"
+                logger.exception("Не удалось инициализировать бота")
+        else:
+            logger.warning("Бот пропущен: BOT_TOKEN пуст или некорректен")
+
+        app.state.analyzer = analyzer
+        app.state.bot = bot
+        app.state.dispatcher = dispatcher
+        app.state.settings = settings
+        app.state.limiter = limiter
+        logger.info("Приложение готово к работе")
+
+        try:
+            yield
+        finally:
+            logger.info("Останавливаем сервисы…")
+            if recovery_task is not None and not recovery_task.done():
+                recovery_task.cancel()
+                try:
+                    await recovery_task
+                except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                    pass
+            if webhook_task is not None and not webhook_task.done():
+                webhook_task.cancel()
+                try:
+                    await webhook_task
+                except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                    pass
+            if dispatcher is not None and bot is not None:
+                try:
+                    await dispatcher.emit_shutdown(bot=bot, dispatcher=dispatcher)
+                except Exception:  # noqa: BLE001
+                    logger.debug("Ошибка остановки dispatcher", exc_info=True)
+            if bot is not None:
+                try:
+                    await bot.session.close()
+                except Exception:  # noqa: BLE001
+                    logger.debug("Ошибка закрытия сессии бота", exc_info=True)
+            if analyzer is not None:
+                await analyzer.stop()
+
+    app = FastAPI(
+        title="Chjs — Telegram anti-fraud analyzer",
+        description="MVP-анализатор Telegram-каналов, чатов и ботов с оценкой накрутки.",
+        version="1.0.0",
+        lifespan=lifespan,
+        docs_url="/docs",
+        redoc_url=None,
+    )
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Content-Type", "X-Telegram-Init-Data", "Authorization"],
+        max_age=86400,
+    )
+
+    # -- служебные эндпоинты ----------------------------------------------
+
+    @app.get("/health")
+    async def health() -> dict[str, Any]:
+        uptime = int(time.time() - STARTED_AT)
+        return {
+            "status": "ok",
+            "uptime_seconds": uptime,
+            "telegram": health_state["telegram"],
+            "bot": health_state["bot"],
+            "cache": analyzer.cache_info() if analyzer else None,
+        }
+
+    @app.get("/")
+    async def root() -> dict[str, Any]:
+        return {
+            "service": "chjs",
+            "status": "ok",
+            "docs": "/docs",
+            "api": {"analyze": "POST /api/analyze", "health": "GET /health"},
+        }
+
+    @app.get("/api/config")
+    async def api_config() -> dict[str, Any]:
+        return {
+            "ok": True,
+            "limits": {
+                "posts": settings.posts_limit,
+                "participants": settings.participants_limit,
+            },
+            "cache": {"ttl_seconds": settings.cache_ttl, "max_items": settings.cache_size},
+            "rate_limit": {"per_minute": settings.rate_limit_per_minute},
+        }
+
+    # -- анализ ------------------------------------------------------------
+
+    @app.post("/api/analyze")
+    async def analyze(request: Request, payload: AnalyzeRequest):
+        init_data = extract_init_data(
+            body_value=payload.init_data or payload.initData,
+            header_value=request.headers.get("X-Telegram-Init-Data"),
+            authorization=request.headers.get("Authorization"),
+        )
+
+        try:
+            auth: WebAppAuth = validate_init_data(
+                init_data,
+                settings.bot_token,
+                max_age_seconds=settings.init_data_max_age,
+            )
+        except InitDataError as exc:
+            logger.warning("Отклонён запрос: %s", exc.message)
+            return _error(401, exc.code, exc.message)
+
+        allowed, retry_after = limiter.check(f"user:{auth.user_id}")
+        if not allowed:
+            return _error(
+                429,
+                "rate_limited",
+                f"Слишком много проверок. Подождите {retry_after} сек.",
+                retry_after=retry_after,
+            )
+
+        # Формат ссылки проверяем до обращения к Telegram: пользователь
+        # получает быстрый 400 даже если анализатор ещё не поднялся.
+        try:
+            normalize_target(payload.url)
+        except InvalidTargetError as exc:
+            return _error(exc.http_status, exc.code, exc.message)
+
+        if not settings.analyzer_ready:
+            return _error(
+                503,
+                "analyzer_unavailable",
+                "Telegram-клиент не настроен на сервере: задайте API_ID, API_HASH и TELETHON_SESSION.",
+            )
+        if analyzer is None:
+            # Возможно, контейнер стартовал раньше сети — пробуем догнать на месте.
+            await ensure_analyzer(reraise=False)
+        if analyzer is None:
+            return _error(
+                503,
+                "analyzer_unavailable",
+                "Telegram-клиент ещё подключается. Повторите проверку через 10–20 секунд.",
+            )
+
+        try:
+            result = await analyzer.analyze(payload.url)
+        except AnalyzerError as exc:
+            return _error(
+                exc.http_status,
+                exc.code,
+                exc.message,
+                retry_after=exc.retry_after,
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("Ошибка анализа %r", payload.url)
+            return _error(500, "internal_error", "Внутренняя ошибка сервера. Попробуйте позже.")
+
+        logger.info(
+            "analyze by @%s (%s): %s",
+            auth.username or auth.user_id,
+            summarize_auth(auth)["name"],
+            payload.url,
+        )
+        return {"ok": True, "data": result}
+
+    # -- webhook бота ------------------------------------------------------
+
+    @app.post("/webhook")
+    async def webhook(request: Request):
+        if bot is None or dispatcher is None:
+            return JSONResponse({"ok": False, "error": "bot disabled"}, status_code=503)
+
+        if settings.webhook_secret:
+            provided = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+            if provided != settings.webhook_secret:
+                logger.warning("Вебхук: неверный secret token")
+                return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
+
+        try:
+            update = await request.json()
+        except ValueError:
+            return JSONResponse({"ok": False, "error": "invalid json"}, status_code=400)
+
+        try:
+            await dispatcher.feed_webhook_update(bot, update, _timeout=25)
+        except Exception:  # noqa: BLE001
+            logger.exception("Ошибка обработки апдейта")
+            # Возвращаем 200, чтобы Telegram не зациклил повторную доставку.
+        return {"ok": True}
+
+    # -- статика Mini App (для локальной проверки; в проде — GitHub Pages) --
+
+    if settings.serve_frontend and FRONTEND_DIR.exists():
+        from fastapi.staticfiles import StaticFiles
+
+        app.mount("/app", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="frontend")
+        logger.info("Статика Mini App раздаётся с /app (%s)", FRONTEND_DIR)
+
+    return app
+
+
+app = create_app()

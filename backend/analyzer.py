@@ -1,0 +1,1513 @@
+"""Ядро анализа Telegram-каналов, чатов и ботов.
+
+Модуль намеренно не использует pandas/numpy: все расчёты выполняются на
+стандартной библиотеке (statistics, math) — это критично для бесплатного
+Render-инстанса с 512 MB RAM.
+
+Что делает модуль:
+  * нормализует входную ссылку (@username, t.me/..., t.me/+invite);
+  * резолвит сущность через Telethon (только метаданные, без скачивания медиа);
+  * собирает статистику последних N постов;
+  * для чатов — оценивает выборку участников (фото/username/удалённые/боты);
+  * считает риск накрутки 0–100 с текстовым пояснением каждого признака;
+  * кэширует результаты в памяти (TTLCache, 100 записей, 15 минут).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import statistics
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any
+from urllib.parse import parse_qs, unquote, urlparse
+
+from cachetools import TTLCache
+from telethon import TelegramClient, errors
+from telethon.sessions import StringSession
+from telethon.tl.functions.channels import GetFullChannelRequest
+from telethon.tl.functions.messages import CheckChatInviteRequest, GetFullChatRequest
+from telethon.tl.functions.users import GetFullUserRequest
+from telethon.tl.types import (
+    Channel,
+    ChannelForbidden,
+    Chat,
+    ChatForbidden,
+    ChatInvite,
+    ChatInviteAlready,
+    ChatInvitePeek,
+    ChatReactionsNone,
+    MessageEmpty,
+    MessageService,
+    User,
+)
+
+logger = logging.getLogger("chjs.analyzer")
+
+RISK_LOW_MAX = 29
+RISK_MEDIUM_MAX = 59
+
+TYPE_LABELS = {
+    "channel": "Канал",
+    "supergroup": "Супергруппа",
+    "group": "Группа",
+    "bot": "Бот",
+    "user": "Пользователь",
+}
+
+# ---------------------------------------------------------------------------
+# Ошибки
+# ---------------------------------------------------------------------------
+
+
+class AnalyzerError(Exception):
+    """Ошибка, которую можно безопасно показать пользователю Mini App."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "analyzer_error",
+        http_status: int = 400,
+        retry_after: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code
+        self.http_status = http_status
+        self.retry_after = retry_after
+
+
+class InvalidTargetError(AnalyzerError):
+    def __init__(self, message: str) -> None:
+        super().__init__(message, code="invalid_target", http_status=400)
+
+
+class TargetNotFoundError(AnalyzerError):
+    def __init__(self, message: str) -> None:
+        super().__init__(message, code="not_found", http_status=404)
+
+
+class PrivateTargetError(AnalyzerError):
+    def __init__(self, message: str) -> None:
+        super().__init__(message, code="private_target", http_status=403)
+
+
+class SessionInvalidError(AnalyzerError):
+    def __init__(self, message: str) -> None:
+        super().__init__(message, code="telegram_unauthorized", http_status=503)
+
+
+class ServiceUnavailableError(AnalyzerError):
+    def __init__(self, message: str) -> None:
+        super().__init__(message, code="telegram_unavailable", http_status=503)
+
+
+# ---------------------------------------------------------------------------
+# Нормализация входных ссылок
+# ---------------------------------------------------------------------------
+
+_TME_HOSTS = {
+    "t.me",
+    "www.t.me",
+    "telegram.me",
+    "www.telegram.me",
+    "telegram.dog",
+    "www.telegram.dog",
+    "tele.gs",
+    "www.tele.gs",
+}
+_USERNAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{2,31}$")
+_INVITE_RE = re.compile(r"^[A-Za-z0-9_-]{5,64}$")
+
+
+def normalize_target(raw: str) -> dict[str, str]:
+    """Приводит пользовательский ввод к username или invite-hash.
+
+    Поддерживаются: ``@user``, ``user``, ``t.me/user``, ``https://t.me/user``,
+    ``t.me/s/user``, ``t.me/+hash``, ``t.me/joinchat/hash``,
+    ``tg://resolve?domain=user``. Всё остальное отклоняется.
+    """
+
+    value = (raw or "").strip()
+    if not value:
+        raise InvalidTargetError("Введите ссылку на канал, чат или бота.")
+    if len(value) > 512:
+        raise InvalidTargetError("Слишком длинная ссылка.")
+
+    # tg://resolve?domain=name / tg://join?invite=hash
+    if value.lower().startswith("tg://"):
+        parsed = urlparse(value)
+        query = parse_qs(parsed.query)
+        if "domain" in query and query["domain"]:
+            value = "@" + query["domain"][0]
+        elif "invite" in query and query["invite"]:
+            value = "https://t.me/+" + query["invite"][0]
+        else:
+            raise InvalidTargetError("Неподдерживаемая tg:// ссылка.")
+
+    if value.startswith("@"):
+        username = value[1:].strip("/")
+        return _username_target(username)
+
+    # t.me/... без схемы
+    if "://" not in value:
+        lowered = value.lower()
+        for host in ("t.me/", "telegram.me/", "telegram.dog/", "tele.gs/", "www.t.me/"):
+            if lowered.startswith(host):
+                value = "https://" + value
+                break
+
+    if "://" in value:
+        parsed = urlparse(value)
+        if parsed.scheme.lower() not in ("http", "https"):
+            raise InvalidTargetError("Поддерживаются только http(s)-ссылки t.me.")
+        host = (parsed.hostname or "").lower()
+        if host not in _TME_HOSTS:
+            raise InvalidTargetError(
+                "Поддерживаются ссылки вида t.me/username или t.me/+invite_hash."
+            )
+        segments = [unquote(part) for part in parsed.path.split("/") if part]
+        if not segments:
+            raise InvalidTargetError("В ссылке нет имени канала.")
+        if segments[0] in ("c", "addstickers", "addemoji", "socks", "proxy", "share", "iv"):
+            raise InvalidTargetError(
+                "Такая ссылка не поддерживается. Укажите @username или t.me/+invite_hash."
+            )
+        if segments[0] == "s" and len(segments) > 1:
+            segments = segments[1:]
+        if segments[0].startswith("+"):
+            return _invite_target(segments[0][1:])
+        if segments[0] == "joinchat":
+            if len(segments) < 2:
+                raise InvalidTargetError("В invite-ссылке нет хэша.")
+            return _invite_target(segments[1])
+        return _username_target(segments[0].lstrip("@"))
+
+    # Просто username без @
+    if not value or any(ch.isspace() for ch in value):
+        raise InvalidTargetError("Не удалось распознать ссылку. Пример: @durov.")
+    return _username_target(value)
+
+
+def _username_target(username: str) -> dict[str, str]:
+    username = username.strip()
+    if not _USERNAME_RE.match(username):
+        raise InvalidTargetError(
+            "Некорректный username. Он может содержать латиницу, цифры и _."
+        )
+    username = username.lower()
+    return {
+        "kind": "username",
+        "value": username,
+        "key": "@" + username,
+        "display": "@" + username,
+    }
+
+
+def _invite_target(invite_hash: str) -> dict[str, str]:
+    invite_hash = invite_hash.strip().strip("/")
+    if not _INVITE_RE.match(invite_hash):
+        raise InvalidTargetError("Некорректный invite-хэш в ссылке.")
+    return {
+        "kind": "invite",
+        "value": invite_hash,
+        "key": "invite:" + invite_hash,
+        "display": "t.me/+" + invite_hash,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Сессия Telethon с ограниченным кэшем сущностей (экономия RAM)
+# ---------------------------------------------------------------------------
+
+
+class BoundedStringSession(StringSession):
+    """StringSession, которая не даёт кэшу сущностей разрастись.
+
+    ``entity_cache_limit`` у TelegramClient ограничивает только кэш
+    обработчика обновлений. Так как обновления нам не нужны, дополнительно
+    подчищаем ``session._entities`` — это сотни байт на сущность и главный
+    источник роста памяти Telethon.
+    """
+
+    def __init__(self, session_string: str, max_entities: int = 64) -> None:
+        super().__init__(session_string)
+        self._max_entities = max_entities
+
+    def process_entities(self, tlo: Any) -> None:  # noqa: D401 - родительский API
+        super().process_entities(tlo)
+        if len(self._entities) > self._max_entities:
+            self._entities.clear()
+
+
+# ---------------------------------------------------------------------------
+# Модель сигнала риска
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Signal:
+    code: str
+    title: str
+    detail: str
+    points: int
+    severity: str  # low | medium | high
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "code": self.code,
+            "title": self.title,
+            "detail": self.detail,
+            "points": self.points,
+            "severity": self.severity,
+        }
+
+
+def _signal(code: str, title: str, detail: str, points: int, severity: str) -> Signal:
+    return Signal(code=code, title=title, detail=detail, points=points, severity=severity)
+
+
+# ---------------------------------------------------------------------------
+# Форматирование для текстовых пояснений
+# ---------------------------------------------------------------------------
+
+
+def _num(value: float | int | None) -> str:
+    if value is None:
+        return "—"
+    return f"{round(value):,}".replace(",", " ")
+
+
+def _pct(value: float | None, digits: int = 1) -> str:
+    if value is None:
+        return "—"
+    return f"{value:.{digits}f}%".replace(".", ",")
+
+
+def _plural(number: int, one: str, few: str, many: str) -> str:
+    if number % 10 == 1 and number % 100 != 11:
+        return one
+    if 2 <= number % 10 <= 4 and not 12 <= number % 100 <= 14:
+        return few
+    return many
+
+
+def _wait_human(seconds: int | None) -> str:
+    seconds = int(seconds or 0)
+    if seconds < 60:
+        return f"{seconds} сек"
+    if seconds < 3600:
+        return f"{seconds // 60} мин"
+    return f"{seconds // 3600} ч"
+
+
+def _iso_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _safe_date(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _date_str(value: datetime | None) -> str | None:
+    return value.date().isoformat() if value else None
+
+
+# ---------------------------------------------------------------------------
+# Скоринг (чистые функции — легко тестируются без сети)
+# ---------------------------------------------------------------------------
+
+
+def _flag_signals(entity: dict[str, Any]) -> list[Signal]:
+    signals: list[Signal] = []
+    if entity.get("scam"):
+        signals.append(
+            _signal(
+                "scam_flag",
+                "Telegram помечает ресурс как скам",
+                "Официальный флаг scam в метаданных Telegram. "
+                "Такие ресурсы часто продают подписчиков и просмотры.",
+                35,
+                "high",
+            )
+        )
+    if entity.get("fake"):
+        signals.append(
+            _signal(
+                "fake_flag",
+                "Telegram помечает ресурс как фейк",
+                "Официальный флаг fake в метаданных Telegram. "
+                "Ресурс маскируется под известный бренд или канал.",
+                35,
+                "high",
+            )
+        )
+    if entity.get("restricted"):
+        signals.append(
+            _signal(
+                "restricted_flag",
+                "На ресурс наложены ограничения Telegram",
+                "Часть функций может быть ограничена модерацией Telegram. "
+                "Это косвенный, но заметный сигнал риска.",
+                10,
+                "medium",
+            )
+        )
+    return signals
+
+
+def _post_signals(
+    kind: str,
+    stats: dict[str, Any],
+    *,
+    subscribers: int | None,
+    reactions_enabled: bool | None,
+    comments_enabled: bool,
+) -> list[Signal]:
+    signals: list[Signal] = []
+    avg_views = stats.get("avg_views")
+    posts_with_views = stats.get("posts_with_views") or 0
+    cv = stats.get("cv_percent")
+
+    if not avg_views or posts_with_views < 3:
+        return signals
+
+    # 1. Аномально низкий/высокий ER (только для каналов).
+    if kind == "channel" and subscribers and subscribers >= 300:
+        er = stats.get("er_percent")
+        if er is not None:
+            if er < 1.0:
+                signals.append(
+                    _signal(
+                        "very_low_reach",
+                        "Аномально низкий охват",
+                        f"Средние просмотры — {_num(avg_views)} при {_num(subscribers)} "
+                        f"подписчиках: ER {_pct(er, 2)}. Меньше 1% подписчиков видят посты — "
+                        "частая картина при накрутке подписчиков.",
+                        28,
+                        "high",
+                    )
+                )
+            elif er < 3.0:
+                signals.append(
+                    _signal(
+                        "low_reach",
+                        "Низкий охват аудитории",
+                        f"ER {_pct(er, 2)} — заметно ниже типичных 10–40% для живого канала. "
+                        "Возможны неактивные или накрученные подписчики.",
+                        16,
+                        "medium",
+                    )
+                )
+            elif er < 6.0:
+                signals.append(
+                    _signal(
+                        "reduced_reach",
+                        "Пониженный охват",
+                        f"ER {_pct(er, 2)} ниже среднего. Само по себе не приговор, "
+                        "но в сумме с другими признаками усиливает риск.",
+                        7,
+                        "low",
+                    )
+                )
+            elif er > 250.0:
+                signals.append(
+                    _signal(
+                        "very_high_reach",
+                        "Охват в разы выше числа подписчиков",
+                        f"Средние просмотры {_num(avg_views)} при {_num(subscribers)} "
+                        f"подписчиках (ER {_pct(er, 0)}). Вирусный пост объясняет часть скачка, "
+                        "но систематическое превышение может указывать на накрутку просмотров.",
+                        12,
+                        "medium",
+                    )
+                )
+            elif er > 120.0:
+                signals.append(
+                    _signal(
+                        "high_reach",
+                        "Нетипично высокий охват",
+                        f"ER {_pct(er, 0)}: просмотров больше, чем подписчиков. "
+                        "Проверьте, не накручены ли просмотры через ботов или рекламу.",
+                        5,
+                        "low",
+                    )
+                )
+
+    # 2. Слишком ровные просмотры / аномальные скачки.
+    if posts_with_views >= 8 and cv is not None:
+        if cv < 3:
+            signals.append(
+                _signal(
+                    "flat_views",
+                    "Практически одинаковые просмотры",
+                    f"Коэффициент вариации {_pct(cv)} — просмотры почти не меняются "
+                    "от поста к посту. Живая аудитория так себя не ведёт: это похоже "
+                    "на программную накрутку или ботов.",
+                    25,
+                    "high",
+                )
+            )
+        elif cv < 8:
+            signals.append(
+                _signal(
+                    "uniform_views",
+                    "Подозрительно ровные просмотры",
+                    f"Коэффициент вариации {_pct(cv)}: разброс просмотров слишком мал "
+                    "для органического трафика.",
+                    18,
+                    "medium",
+                )
+            )
+        elif cv < 15:
+            signals.append(
+                _signal(
+                    "low_variance_views",
+                    "Низкая вариативность просмотров",
+                    f"Коэффициент вариации {_pct(cv)} ниже обычного. "
+                    "Стоит проверить источники трафика.",
+                    9,
+                    "low",
+                )
+            )
+
+    outliers = stats.get("outlier_posts") or 0
+    max_to_median = stats.get("max_to_median") or 0
+    if posts_with_views >= 8 and outliers and max_to_median >= 3:
+        signals.append(
+            _signal(
+                "view_spikes",
+                "Резкие скачки просмотров",
+                f"{outliers} {_plural(outliers, 'пост', 'поста', 'постов')} выбиваются из ряда "
+                f"(выброс по z-score): максимум {_num(stats.get('max_views'))} против медианы "
+                f"{_num(stats.get('median_views'))}. Один вирусный пост — норма, "
+                "но серия скачков часто означает докупку просмотров.",
+                8,
+                "medium",
+            )
+        )
+
+    # 3. Нет реакций/комментариев при больших просмотрах.
+    avg_reactions = stats.get("avg_reactions") or 0
+    reactions_per_1000 = avg_reactions / avg_views * 1000 if avg_views else 0
+
+    if reactions_enabled is not False and avg_views >= 1000:
+        if avg_reactions == 0 and avg_views >= 2000:
+            signals.append(
+                _signal(
+                    "zero_reactions",
+                    "Ноль реакций при тысячах просмотров",
+                    f"В среднем {_num(avg_views)} просмотров на пост и ни одной реакции. "
+                    "Даже у узких каналов реакции обычно есть — их отсутствие "
+                    "нередко сопровождает накрученные просмотры.",
+                    18,
+                    "high",
+                )
+            )
+        elif reactions_per_1000 < 0.5 and avg_views >= 3000:
+            signals.append(
+                _signal(
+                    "very_low_reactions",
+                    "Крайне мало реакций на охват",
+                    f"{reactions_per_1000:.2f} реакции на 1000 просмотров. "
+                    "Аудитория почти не вовлекается в контент.",
+                    12,
+                    "medium",
+                )
+            )
+        elif reactions_per_1000 < 1.5 and avg_views >= 5000:
+            signals.append(
+                _signal(
+                    "low_reactions",
+                    "Низкая реакция аудитории",
+                    f"Всего {reactions_per_1000:.2f} реакции на 1000 просмотров — "
+                    "ниже типичного уровня для активных каналов.",
+                    6,
+                    "low",
+                )
+            )
+
+    avg_comments = stats.get("avg_comments") or 0
+    if comments_enabled and avg_views >= 5000 and avg_comments == 0:
+        signals.append(
+            _signal(
+                "no_comments",
+                "Нет комментариев при большом охвате",
+                f"У канала подключено обсуждение, но в среднем 0 комментариев "
+                f"при {_num(avg_views)} просмотрах. Похоже на имитацию активности.",
+                8,
+                "low",
+            )
+        )
+
+    return signals
+
+
+def _audience_signals(quality: dict[str, Any]) -> list[Signal]:
+    signals: list[Signal] = []
+    sampled = quality.get("participants_sampled") or 0
+    if sampled < 20:
+        return signals
+
+    no_photo = quality.get("no_photo_percent") or 0
+    no_username = quality.get("no_username_percent") or 0
+    deleted = quality.get("deleted_percent") or 0
+    bots = quality.get("bots_percent") or 0
+
+    if no_photo >= 70:
+        signals.append(
+            _signal(
+                "no_photo_70",
+                "Большинство участников без фото",
+                f"{_pct(no_photo)} выборки ({quality.get('no_photo_count')} из {sampled}) "
+                "без аватарки. Массовые аккаунты без фото — типичный признак "
+                "накрученной или неживой аудитории.",
+                18,
+                "high",
+            )
+        )
+    elif no_photo >= 50:
+        signals.append(
+            _signal(
+                "no_photo_50",
+                "Много участников без фото",
+                f"{_pct(no_photo)} выборки без аватарки. Это выше обычного, "
+                "хотя часть живых пользователей тоже скрывает фото.",
+                9,
+                "medium",
+            )
+        )
+
+    if no_username >= 80:
+        signals.append(
+            _signal(
+                "no_username_80",
+                "У большинства нет username",
+                f"{_pct(no_username)} участников выборки без @username. "
+                "Свежие боты и массовые аккаунты часто создаются без него.",
+                10,
+                "medium",
+            )
+        )
+    elif no_username >= 60:
+        signals.append(
+            _signal(
+                "no_username_60",
+                "Много аккаунтов без username",
+                f"{_pct(no_username)} выборки — без @username.",
+                5,
+                "low",
+            )
+        )
+
+    if deleted >= 15:
+        signals.append(
+            _signal(
+                "deleted_15",
+                "Высокая доля удалённых аккаунтов",
+                f"{_pct(deleted)} выборки — удалённые аккаунты. "
+                "Живое сообщество редко состоит из них настолько заметно.",
+                15,
+                "high",
+            )
+        )
+    elif deleted >= 5:
+        signals.append(
+            _signal(
+                "deleted_5",
+                "Есть удалённые аккаунты",
+                f"{_pct(deleted)} выборки — удалённые аккаунты. "
+                "Не критично, но добавляет риск.",
+                7,
+                "low",
+            )
+        )
+
+    if bots >= 10:
+        signals.append(
+            _signal(
+                "bots_share",
+                "Заметная доля ботов среди участников",
+                f"{_pct(bots)} выборки — боты. В обычных чатах ботов обычно меньше.",
+                5,
+                "low",
+            )
+        )
+
+    diversity = quality.get("author_diversity_percent")
+    if quality.get("messages_sampled", 0) >= 20 and diversity is not None and diversity < 30:
+        signals.append(
+            _signal(
+                "low_author_diversity",
+                "Мало уникальных авторов",
+                f"Последние {quality['messages_sampled']} сообщений написали всего "
+                f"{quality.get('distinct_authors')} авторов ({_pct(diversity, 0)} уникальности). "
+                "Похоже на переписку между собой или накрутку активности.",
+                8,
+                "medium",
+            )
+        )
+
+    return signals
+
+
+def _bot_signals(bot_info: dict[str, Any], entity: dict[str, Any]) -> list[Signal]:
+    signals = _flag_signals(entity)
+    description = (bot_info.get("description") or entity.get("description") or "").strip()
+    if not description:
+        signals.append(
+            _signal(
+                "bot_no_description",
+                "У бота нет описания",
+                "Пустое описание и отсутствие команд — признак одноразового "
+                "или спам-бота. Само по себе не доказывает накрутку.",
+                8,
+                "low",
+            )
+        )
+    return signals
+
+
+def _build_risk(
+    signals: list[Signal],
+    *,
+    confidence: str,
+    limited: bool = False,
+    no_stats: bool = False,
+) -> dict[str, Any]:
+    score = max(0, min(100, sum(item.points for item in signals)))
+    if score <= RISK_LOW_MAX:
+        level, label = "low", "Низкий риск"
+    elif score <= RISK_MEDIUM_MAX:
+        level, label = "medium", "Средний риск"
+    else:
+        level, label = "high", "Высокий риск"
+
+    if signals:
+        top = [item.title.lower() for item in signals[:3]]
+        summary = (
+            f"Итоговый риск {score}/100. "
+            f"Главные признаки: {', '.join(top)}."
+        )
+    elif no_stats:
+        summary = (
+            "Недостаточно данных для полноценной оценки: Telegram не отдаёт "
+            "просмотры и реакции для этого объекта."
+        )
+    else:
+        summary = "Явных признаков накрутки не обнаружено: метрики выглядят естественно."
+
+    if confidence == "low":
+        summary += " Выборка небольшая — оценка ориентировочная."
+    if limited:
+        summary += " Доступна только публичная информация."
+
+    return {
+        "score": score,
+        "level": level,
+        "label": label,
+        "confidence": confidence,
+        "signals_count": len(signals),
+        "summary": summary,
+        "signals": [item.as_dict() for item in signals],
+    }
+
+
+def _confidence_for(kind: str, stats: dict[str, Any] | None, quality: dict[str, Any] | None) -> str:
+    if kind in ("bot", "user"):
+        return "low"
+    if kind in ("supergroup", "group"):
+        sampled = (quality or {}).get("participants_sampled") or 0
+        messages = (quality or {}).get("messages_sampled") or 0
+        if sampled >= 50 and messages >= 20:
+            return "high"
+        if sampled >= 20 or messages >= 20:
+            return "medium"
+        return "low"
+    posts = (stats or {}).get("posts_with_views") or 0
+    if posts >= 20:
+        return "high"
+    if posts >= 8:
+        return "medium"
+    return "low"
+
+
+# ---------------------------------------------------------------------------
+# Основной анализатор
+# ---------------------------------------------------------------------------
+
+
+class TelegramAnalyzer:
+    def __init__(
+        self,
+        *,
+        api_id: int,
+        api_hash: str,
+        session_string: str,
+        posts_limit: int = 50,
+        participants_limit: int = 100,
+        cache_ttl: int = 900,
+        cache_size: int = 100,
+        request_timeout: int = 45,
+    ) -> None:
+        self.posts_limit = max(5, min(int(posts_limit), 100))
+        self.participants_limit = max(10, min(int(participants_limit), 300))
+        self.request_timeout = max(10, min(int(request_timeout), 90))
+        self._cache: TTLCache[str, dict[str, Any]] = TTLCache(
+            maxsize=max(1, cache_size), ttl=max(30, cache_ttl)
+        )
+        self._cache_ttl = cache_ttl
+        self._locks: dict[str, asyncio.Lock] = {}
+        self._semaphore = asyncio.Semaphore(3)
+        self._started = False
+
+        self.client = TelegramClient(
+            BoundedStringSession(session_string, max_entities=64),
+            api_id,
+            api_hash,
+            device_model="Chjs Analyzer",
+            system_version="1.0",
+            app_version="1.0",
+            lang_code="ru",
+            # Никаких «тихих» ожиданий: FloodWait обрабатываем сами.
+            flood_sleep_threshold=0,
+            # Обновления не нужны — не держим обработчик и его кэш в памяти.
+            receive_updates=False,
+            entity_cache_limit=64,
+            connection_retries=2,
+            request_retries=2,
+            timeout=self.request_timeout,
+            auto_reconnect=True,
+        )
+
+    # -- lifecycle ---------------------------------------------------------
+
+    async def start(self) -> None:
+        # Строка, сохранённая в Render, могла обрезаться при копировании.
+        try:
+            if self.client.session.auth_key is None:
+                raise ValueError("пустой auth_key")
+        except (ValueError, TypeError) as exc:
+            raise SessionInvalidError(
+                "TELETHON_SESSION повреждена (не удалось прочитать auth_key). "
+                "Скопируйте строку из generate_session.py целиком, без пробелов и переносов."
+            ) from exc
+
+        try:
+            await self.client.connect()
+        except ValueError as exc:
+            raise SessionInvalidError(
+                "TELETHON_SESSION не является валидной строкой StringSession. "
+                "Сгенерируйте новую через generate_session.py."
+            ) from exc
+        except Exception as exc:  # noqa: BLE001 - старт не должен ронять сервис
+            logger.exception("Не удалось подключиться к Telegram")
+            raise ServiceUnavailableError(
+                "Не удалось подключиться к Telegram. Проверьте сеть и настройки API_ID/API_HASH."
+            ) from exc
+
+        if not await self.client.is_user_authorized():
+            raise SessionInvalidError(
+                "TELETHON_SESSION не авторизована. Сгенерируйте новую строку "
+                "через generate_session.py и обновите переменную на Render."
+            )
+
+        me = await self.client.get_me()
+        logger.info(
+            "Telethon подключён как %s (id=%s), кэш сущностей ограничен",
+            getattr(me, "username", None) or getattr(me, "first_name", "account"),
+            getattr(me, "id", "?"),
+        )
+        self._started = True
+
+    async def stop(self) -> None:
+        self._started = False
+        try:
+            await self.client.disconnect()
+        except Exception:  # noqa: BLE001
+            logger.debug("Ошибка при отключении Telethon", exc_info=True)
+
+    # -- public API --------------------------------------------------------
+
+    async def analyze(self, raw_target: str) -> dict[str, Any]:
+        if not self._started:
+            raise ServiceUnavailableError(
+                "Telethon не подключён. Проверьте переменные окружения сервера."
+            )
+
+        target = normalize_target(raw_target)
+        key = target["key"]
+
+        # Дедупликация одновременных запросов по одному ключу.
+        lock = self._locks.get(key)
+        if lock is None:
+            if len(self._locks) > 256:
+                self._locks.clear()
+            lock = self._locks[key] = asyncio.Lock()
+
+        async with lock:
+            cached = self._cache.get(key)
+            if cached is not None:
+                logger.info("Кэш-хит: %s", key)
+                return dict(cached, cached=True)
+
+            async with self._semaphore:
+                try:
+                    result = await asyncio.wait_for(
+                        self._analyze(target), timeout=self.request_timeout
+                    )
+                except asyncio.TimeoutError as exc:
+                    raise AnalyzerError(
+                        "Telegram слишком долго отвечает. Попробуйте ещё раз через минуту.",
+                        code="timeout",
+                        http_status=504,
+                        retry_after=30,
+                    ) from exc
+
+            self._cache[key] = result
+            logger.info(
+                "Проанализировано %s: тип=%s, риск=%s, сигналов=%s",
+                key,
+                result["entity"]["type"],
+                result["risk"]["score"] if result.get("risk") else "—",
+                len(result["risk"]["signals"]) if result.get("risk") else 0,
+            )
+            return dict(result, cached=False)
+
+    def cache_info(self) -> dict[str, int]:
+        return {
+            "size": len(self._cache),
+            "maxsize": self._cache.maxsize,
+            "ttl_seconds": self._cache_ttl,
+        }
+
+    # -- internal ----------------------------------------------------------
+
+    async def _analyze(self, target: dict[str, str]) -> dict[str, Any]:
+        started_at = time.monotonic()
+        try:
+            entity, preview = await self._resolve(target)
+
+            if preview is not None:
+                result = self._build_preview(target, preview)
+            elif isinstance(entity, Channel):
+                result = await self._analyze_channel(target, entity)
+            elif isinstance(entity, Chat):
+                result = await self._analyze_group(target, entity, is_basic_group=True)
+            elif isinstance(entity, User):
+                if entity.bot:
+                    result = await self._analyze_bot(target, entity)
+                else:
+                    result = await self._analyze_user(target, entity)
+            else:
+                raise TargetNotFoundError(
+                    "Не удалось определить тип ресурса. Поддерживаются каналы, чаты и боты."
+                )
+
+            result["analysis_ms"] = round((time.monotonic() - started_at) * 1000)
+            return result
+
+        except errors.FloodWaitError as exc:
+            logger.warning("FloodWait: %s сек для %s", exc.seconds, target["key"])
+            raise AnalyzerError(
+                f"Telegram ограничил частоту запросов. Повторите через "
+                f"{_wait_human(exc.seconds)}.",
+                code="flood_wait",
+                http_status=429,
+                retry_after=int(exc.seconds),
+            ) from exc
+        except (
+            errors.AuthKeyUnregisteredError,
+            errors.SessionRevokedError,
+            errors.UserDeactivatedBanError,
+            errors.UserDeactivatedError,
+            errors.PhoneNumberBannedError,
+        ) as exc:
+            raise SessionInvalidError(
+                "Сессия TELETHON_SESSION недействительна или аккаунт заблокирован. "
+                "Сгенерируйте новую сессию."
+            ) from exc
+        except (errors.UsernameInvalidError, errors.UsernameNotOccupiedError) as exc:
+            raise TargetNotFoundError(
+                "Такого username нет в Telegram. Проверьте ссылку."
+            ) from exc
+        except errors.InviteHashExpiredError as exc:
+            raise TargetNotFoundError(
+                "Срок действия invite-ссылки истёк. Попросите новую ссылку."
+            ) from exc
+        except errors.InviteHashInvalidError as exc:
+            raise TargetNotFoundError("Invite-ссылка недействительна.") from exc
+        except (errors.ChannelPrivateError, errors.ChatAdminRequiredError) as exc:
+            raise PrivateTargetError(
+                "Ресурс приватный: аккаунт из TELETHON_SESSION не имеет доступа. "
+                "Добавьте его в канал/чат или используйте публичный @username."
+            ) from exc
+        except errors.RPCError as exc:
+            logger.warning("Telegram RPC error для %s: %s", target["key"], exc, exc_info=True)
+            raise AnalyzerError(
+                f"Telegram API вернул ошибку: {exc.__class__.__name__}. Попробуйте позже.",
+                code="telegram_api_error",
+                http_status=502,
+            ) from exc
+        except ValueError as exc:
+            raise TargetNotFoundError(
+                "Не удалось найти ресурс. Проверьте username или ссылку."
+            ) from exc
+
+    async def _resolve(
+        self, target: dict[str, str]
+    ) -> tuple[Any | None, ChatInvite | None]:
+        if target["kind"] == "invite":
+            invite = await self.client(CheckChatInviteRequest(target["value"]))
+            if isinstance(invite, (ChatInviteAlready, ChatInvitePeek)):
+                chat = invite.chat
+                if isinstance(chat, (ChannelForbidden, ChatForbidden)):
+                    raise PrivateTargetError(
+                        "Telegram ограничивает доступ к этому ресурсу для аккаунта из TELETHON_SESSION."
+                    )
+                return chat, None
+            if isinstance(invite, ChatInvite):
+                return None, invite
+            raise TargetNotFoundError("Не удалось распознать приглашение Telegram.")
+
+        entity = await self.client.get_entity("@" + target["value"])
+        if isinstance(entity, (ChannelForbidden, ChatForbidden)):
+            raise PrivateTargetError(
+                "Telegram ограничивает доступ к ресурсу для аккаунта из TELETHON_SESSION."
+            )
+        return entity, None
+
+    # -- channels & groups -------------------------------------------------
+
+    async def _analyze_channel(self, target: dict[str, str], entity: Channel) -> dict[str, Any]:
+        kind = "channel" if entity.broadcast else "supergroup"
+
+        try:
+            full = await self.client(GetFullChannelRequest(channel=entity))
+        except errors.ChatAdminRequiredError:
+            full = None
+        except errors.RPCError:
+            full = None
+            logger.info("GetFullChannel недоступен для %s", target["key"])
+
+        about = (getattr(full, "about", None) or "").strip()
+        subscribers = (
+            getattr(full, "participants_count", None)
+            or getattr(entity, "participants_count", None)
+            or None
+        )
+        entity_payload = self._entity_payload(
+            kind=kind,
+            entity=entity,
+            about=about,
+            subscribers=subscribers,
+        )
+
+        notes: list[str] = []
+        if not entity.username:
+            notes.append(
+                "У ресурса нет публичного @username. Ссылку на него можно получить только по приглашению."
+            )
+        notes.append(
+            f"Анализируются последние {self.posts_limit} публикаций — история может быть длиннее."
+        )
+
+        posts, post_note = await self._collect_posts(target, entity)
+        if post_note:
+            notes.append(post_note)
+
+        stats = self._build_stats(posts, subscribers, kind)
+        if posts and not stats.get("posts_with_views"):
+            notes.append(
+                "Просмотры постов недоступны. Для приватных каналов Telegram скрывает метрики."
+            )
+        if not posts:
+            notes.append("В истории нет доступных постов — просмотры и реакции не собраны.")
+
+        reactions_enabled: bool | None = None
+        available_reactions = getattr(full, "available_reactions", None)
+        if available_reactions is not None:
+            reactions_enabled = not isinstance(available_reactions, ChatReactionsNone)
+            if reactions_enabled is False:
+                notes.append("Реакции в канале отключены — их отсутствие не считается нарушением.")
+
+        comments_enabled = bool(getattr(full, "linked_chat_id", None)) if kind == "channel" else False
+
+        signals = _flag_signals(entity_payload)
+        signals += _post_signals(
+            kind,
+            stats,
+            subscribers=subscribers,
+            reactions_enabled=reactions_enabled,
+            comments_enabled=comments_enabled,
+        )
+
+        quality = None
+        if kind == "supergroup":
+            quality = await self._collect_chat_quality(target, entity, posts)
+            if quality.get("available"):
+                signals += _audience_signals(quality)
+            elif quality.get("reason"):
+                notes.append(quality["reason"])
+
+        confidence = _confidence_for(kind, stats, quality)
+        risk = _build_risk(signals, confidence=confidence, no_stats=not stats.get("posts_with_views"))
+
+        return {
+            "input": target["display"],
+            "cached": False,
+            "analyzed_at": _iso_now(),
+            "cache_ttl_seconds": self._cache_ttl,
+            "entity": entity_payload,
+            "stats": stats,
+            "risk": risk,
+            "chat_quality": quality,
+            "bot_info": None,
+            "notes": notes,
+            "warnings": self._entity_warnings(entity_payload),
+        }
+
+    async def _analyze_group(
+        self, target: dict[str, str], entity: Chat, *, is_basic_group: bool
+    ) -> dict[str, Any]:
+        about = ""
+        full = None
+        try:
+            full = await self.client(GetFullChatRequest(entity.id))
+            about = (getattr(full, "about", None) or "").strip()
+        except errors.RPCError:
+            logger.info("GetFullChat недоступен для %s", target["key"])
+
+        participants = getattr(entity, "participants_count", None) or None
+        entity_payload = self._entity_payload(
+            kind="group", entity=entity, about=about, subscribers=participants
+        )
+
+        notes = [
+            "Для групповых чатов ER не рассчитывается: просмотры сообщений "
+            "не отражают охват так, как в каналах.",
+            f"Выборка участников — до {self.participants_limit} человек.",
+        ]
+        if is_basic_group:
+            notes.append("Это классическая группа (не супергруппа): список участников и история ограничены.")
+
+        posts, post_note = await self._collect_posts(target, entity)
+        if post_note:
+            notes.append(post_note)
+        stats = self._build_stats(posts, participants, "group")
+
+        quality = await self._collect_chat_quality(target, entity, posts)
+        if not quality.get("available") and quality.get("reason"):
+            notes.append(quality["reason"])
+
+        signals = _flag_signals(entity_payload)
+        signals += _audience_signals(quality)
+        signals += _post_signals(
+            "group",
+            stats,
+            subscribers=participants,
+            reactions_enabled=None,
+            comments_enabled=False,
+        )
+
+        confidence = _confidence_for("group", stats, quality)
+        risk = _build_risk(signals, confidence=confidence, no_stats=not stats.get("posts_with_views"))
+
+        return {
+            "input": target["display"],
+            "cached": False,
+            "analyzed_at": _iso_now(),
+            "cache_ttl_seconds": self._cache_ttl,
+            "entity": entity_payload,
+            "stats": stats,
+            "risk": risk,
+            "chat_quality": quality,
+            "bot_info": None,
+            "notes": notes,
+            "warnings": self._entity_warnings(entity_payload),
+        }
+
+    # -- bots & users ------------------------------------------------------
+
+    async def _analyze_bot(self, target: dict[str, str], entity: User) -> dict[str, Any]:
+        about = ""
+        bot_info: dict[str, Any] = {"commands": [], "description": ""}
+        try:
+            full = await self.client(GetFullUserRequest(entity))
+            about = (getattr(full, "about", None) or "").strip()
+            raw_bot_info = getattr(full, "bot_info", None)
+            if raw_bot_info is not None:
+                description = (getattr(raw_bot_info, "description", None) or "").strip()
+                commands = []
+                for command in (getattr(raw_bot_info, "commands", None) or [])[:20]:
+                    commands.append(
+                        {
+                            "command": getattr(command, "command", ""),
+                            "description": getattr(command, "description", "") or "",
+                        }
+                    )
+                bot_info = {"commands": commands, "description": description or about}
+        except errors.RPCError:
+            logger.info("GetFullUser недоступен для бота %s", target["key"])
+
+        entity_payload = self._entity_payload(
+            kind="bot", entity=entity, about=about, subscribers=None
+        )
+        signals = _bot_signals(bot_info, entity_payload)
+        risk = _build_risk(signals, confidence="low")
+
+        notes = [
+            "Telegram не раскрывает ботам и сторонним клиентам внутреннюю статистику "
+            "(количество пользователей, сообщений, просмотров). Оценка ограничена публичными данными.",
+            "Скоринг накрутки для ботов носит справочный характер: проверяйте репутацию "
+            "и отзывы, а не только эти метрики.",
+        ]
+        return {
+            "input": target["display"],
+            "cached": False,
+            "analyzed_at": _iso_now(),
+            "cache_ttl_seconds": self._cache_ttl,
+            "entity": entity_payload,
+            "stats": None,
+            "risk": risk,
+            "chat_quality": None,
+            "bot_info": bot_info,
+            "notes": notes,
+            "warnings": self._entity_warnings(entity_payload),
+        }
+
+    async def _analyze_user(self, target: dict[str, str], entity: User) -> dict[str, Any]:
+        about = ""
+        try:
+            full = await self.client(GetFullUserRequest(entity))
+            about = (getattr(full, "about", None) or "").strip()
+        except errors.RPCError:
+            pass
+        entity_payload = self._entity_payload(
+            kind="user", entity=entity, about=about, subscribers=None
+        )
+        return {
+            "input": target["display"],
+            "cached": False,
+            "analyzed_at": _iso_now(),
+            "cache_ttl_seconds": self._cache_ttl,
+            "entity": entity_payload,
+            "stats": None,
+            "risk": None,
+            "chat_quality": None,
+            "bot_info": None,
+            "notes": [
+                "Это обычный пользователь, а не канал/чат/бот. Скоринг накрутки "
+                "для личных аккаунтов не рассчитывается.",
+                "Показаны только публичные поля профиля.",
+            ],
+            "warnings": [],
+        }
+
+    def _build_preview(self, target: dict[str, str], invite: ChatInvite) -> dict[str, Any]:
+        kind = "channel" if invite.broadcast else ("supergroup" if invite.megagroup else "group")
+        entity_payload = {
+            "type": kind,
+            "type_label": TYPE_LABELS[kind],
+            "title": invite.title or "Приватный ресурс",
+            "username": None,
+            "link": None,
+            "description": (invite.about or "").strip(),
+            "subscribers": invite.participants_count if kind == "channel" else None,
+            "participants": invite.participants_count if kind != "channel" else None,
+            "created_at": None,
+            "verified": bool(getattr(invite, "verified", False)),
+            "scam": bool(getattr(invite, "scam", False)),
+            "fake": bool(getattr(invite, "fake", False)),
+            "restricted": False,
+            "is_private": True,
+            "is_member": False,
+            "has_photo": False,
+        }
+        signals = _flag_signals(entity_payload)
+        risk = _build_risk(signals, confidence="low", limited=True)
+        notes = [
+            "Аккаунт из TELETHON_SESSION не состоит в этом ресурсе, поэтому доступна "
+            "только публичная информация приглашения: название, описание и число участников.",
+            "Чтобы увидеть посты и полную статистику, войдите аккаунтом в канал/чат "
+            "и повторите проверку.",
+        ]
+        if getattr(invite, "request_needed", False):
+            notes.append("Вступление по заявке: администратор должен одобрить запрос.")
+        return {
+            "input": target["display"],
+            "cached": False,
+            "analyzed_at": _iso_now(),
+            "cache_ttl_seconds": self._cache_ttl,
+            "entity": entity_payload,
+            "stats": None,
+            "risk": risk,
+            "chat_quality": None,
+            "bot_info": None,
+            "notes": notes,
+            "warnings": ["Приватный ресурс: статистика постов и аудитории недоступна."],
+        }
+
+    # -- data collection ---------------------------------------------------
+
+    def _entity_payload(
+        self,
+        *,
+        kind: str,
+        entity: Any,
+        about: str,
+        subscribers: int | None,
+    ) -> dict[str, Any]:
+        username = getattr(entity, "username", None) or None
+        created = _safe_date(getattr(entity, "date", None))
+        photo = getattr(entity, "photo", None)
+        has_photo = photo is not None and type(photo).__name__ not in {
+            "UserProfilePhotoEmpty",
+            "ChatPhotoEmpty",
+        }
+        is_member = not bool(getattr(entity, "left", False))
+
+        return {
+            "type": kind,
+            "type_label": TYPE_LABELS.get(kind, kind),
+            "title": (getattr(entity, "title", None) or getattr(entity, "first_name", None) or "Без названия").strip(),
+            "username": username,
+            "link": f"https://t.me/{username}" if username else None,
+            "description": (about or "")[:1200],
+            "subscribers": subscribers if kind == "channel" else None,
+            "participants": subscribers if kind != "channel" else None,
+            "created_at": _date_str(created),
+            "verified": bool(getattr(entity, "verified", False)),
+            "scam": bool(getattr(entity, "scam", False)),
+            "fake": bool(getattr(entity, "fake", False)),
+            "restricted": bool(getattr(entity, "restricted", False)),
+            "is_private": username is None,
+            "is_member": is_member,
+            "has_photo": has_photo,
+        }
+
+    async def _collect_posts(
+        self, target: dict[str, str], entity: Any
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        posts: list[dict[str, Any]] = []
+        try:
+            async for message in self.client.iter_messages(entity, limit=self.posts_limit):
+                if isinstance(message, (MessageEmpty, MessageService)):
+                    continue
+                reactions = 0
+                raw_reactions = getattr(message, "reactions", None)
+                if raw_reactions is not None:
+                    for item in getattr(raw_reactions, "results", None) or []:
+                        reactions += int(getattr(item, "count", 0) or 0)
+
+                replies = getattr(message, "replies", None)
+                comments = int(getattr(replies, "replies", 0) or 0) if replies else 0
+
+                author = getattr(message, "from_id", None)
+                posts.append(
+                    {
+                        "views": getattr(message, "views", None),
+                        "reactions": reactions,
+                        "forwards": int(getattr(message, "forwards", 0) or 0),
+                        "comments": comments,
+                        "date": _safe_date(getattr(message, "date", None)),
+                        "author": str(author) if author is not None else None,
+                    }
+                )
+        except errors.FloodWaitError:
+            raise
+        except (errors.ChannelPrivateError, errors.ChatAdminRequiredError) as exc:
+            logger.info("Нет доступа к истории %s: %s", target["key"], exc)
+            return [], "Нет доступа к истории сообщений — статистика по постам недоступна."
+        except errors.RPCError as exc:
+            logger.warning("Ошибка чтения истории %s: %s", target["key"], exc)
+            return posts, "Не удалось прочитать часть истории сообщений."
+
+        return posts, None
+
+    def _build_stats(
+        self, posts: list[dict[str, Any]], subscribers: int | None, kind: str
+    ) -> dict[str, Any]:
+        views = [item["views"] for item in posts if item.get("views") is not None]
+        reactions = [item["reactions"] for item in posts]
+        forwards = [item["forwards"] for item in posts]
+        comments = [item["comments"] for item in posts]
+        dates = [item["date"] for item in posts if item.get("date") is not None]
+
+        stats: dict[str, Any] = {
+            "posts_analyzed": len(posts),
+            "posts_with_views": len(views),
+            "period_days": None,
+            "posts_per_day": None,
+            "avg_views": None,
+            "median_views": None,
+            "stdev_views": None,
+            "cv_percent": None,
+            "min_views": None,
+            "max_views": None,
+            "avg_reactions": None,
+            "avg_forwards": None,
+            "avg_comments": None,
+            "er_percent": None,
+            "engagement_percent": None,
+            "first_post_at": _date_str(min(dates)) if dates else None,
+            "last_post_at": _date_str(max(dates)) if dates else None,
+            "views_series": [],
+            "outlier_posts": 0,
+            "max_to_median": None,
+        }
+        if not posts:
+            return stats
+
+        stats["avg_reactions"] = round(statistics.fmean(reactions), 1) if reactions else 0.0
+        stats["avg_forwards"] = round(statistics.fmean(forwards), 1) if forwards else 0.0
+        stats["avg_comments"] = round(statistics.fmean(comments), 1) if comments else 0.0
+
+        if dates:
+            span_seconds = (max(dates) - min(dates)).total_seconds()
+            period_days = span_seconds / 86400
+            if period_days > 0:
+                stats["period_days"] = round(max(period_days, 0.1), 1)
+                stats["posts_per_day"] = round(len(posts) / max(period_days, 0.1), 2)
+
+        if not views:
+            return stats
+
+        mean_views = statistics.fmean(views)
+        median_views = statistics.median(views)
+        stdev = statistics.pstdev(views) if len(views) > 1 else 0.0
+
+        stats.update(
+            {
+                "avg_views": round(mean_views),
+                "median_views": round(median_views),
+                "stdev_views": round(stdev),
+                "min_views": min(views),
+                "max_views": max(views),
+                "views_series": list(views[::-1]),  # от старых к новым
+            }
+        )
+        if mean_views > 0:
+            stats["cv_percent"] = round(stdev / mean_views * 100, 1)
+            stats["engagement_percent"] = round(
+                (stats["avg_reactions"] + stats["avg_forwards"] + stats["avg_comments"])
+                / mean_views
+                * 100,
+                2,
+            )
+            if kind == "channel" and subscribers:
+                stats["er_percent"] = round(mean_views / subscribers * 100, 2)
+
+        if median_views > 0:
+            stats["max_to_median"] = round(max(views) / median_views, 2)
+
+        if len(views) >= 8 and stdev > 0:
+            stats["outlier_posts"] = sum(
+                1 for value in views if abs(value - mean_views) / stdev >= 2.5
+            )
+
+        return stats
+
+    async def _collect_chat_quality(
+        self, target: dict[str, str], entity: Any, posts: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        quality: dict[str, Any] = {
+            "available": False,
+            "reason": None,
+            "participants_sampled": 0,
+            "no_photo_count": 0,
+            "no_photo_percent": None,
+            "no_username_count": 0,
+            "no_username_percent": None,
+            "deleted_count": 0,
+            "deleted_percent": None,
+            "bots_count": 0,
+            "bots_percent": None,
+            "messages_sampled": len(posts),
+            "distinct_authors": 0,
+            "author_diversity_percent": None,
+        }
+
+        authors = [item["author"] for item in posts if item.get("author")]
+        if authors:
+            quality["distinct_authors"] = len(set(authors))
+            quality["author_diversity_percent"] = round(
+                len(set(authors)) / len(authors) * 100, 1
+            )
+
+        try:
+            users = await self.client.get_participants(
+                entity, limit=self.participants_limit
+            )
+        except errors.ChatAdminRequiredError:
+            quality["reason"] = (
+                "Список участников скрыт администраторами: проверить качество "
+                "аудитории невозможно."
+            )
+            return quality
+        except errors.FloodWaitError:
+            raise
+        except errors.RPCError as exc:
+            logger.info("Не удалось получить участников %s: %s", target["key"], exc)
+            quality["reason"] = "Не удалось получить выборку участников чата."
+            return quality
+        except (ValueError, TypeError):
+            quality["reason"] = "Список участников недоступен для этого типа чата."
+            return quality
+
+        sampled = len(users)
+        if sampled == 0:
+            quality["reason"] = "Telegram вернул пустой список участников."
+            return quality
+
+        no_photo = 0
+        no_username = 0
+        deleted = 0
+        bots = 0
+        for user in users:
+            photo = getattr(user, "photo", None)
+            if photo is None or type(photo).__name__ == "UserProfilePhotoEmpty":
+                no_photo += 1
+            username = getattr(user, "username", None)
+            if not username:
+                usernames = getattr(user, "usernames", None) or []
+                if not any(getattr(item, "username", None) for item in usernames):
+                    no_username += 1
+            if getattr(user, "deleted", False):
+                deleted += 1
+            if getattr(user, "bot", False):
+                bots += 1
+
+        quality.update(
+            {
+                "available": True,
+                "participants_sampled": sampled,
+                "no_photo_count": no_photo,
+                "no_photo_percent": round(no_photo / sampled * 100, 1),
+                "no_username_count": no_username,
+                "no_username_percent": round(no_username / sampled * 100, 1),
+                "deleted_count": deleted,
+                "deleted_percent": round(deleted / sampled * 100, 1),
+                "bots_count": bots,
+                "bots_percent": round(bots / sampled * 100, 1),
+            }
+        )
+        return quality
+
+    def _entity_warnings(self, entity: dict[str, Any]) -> list[str]:
+        warnings = []
+        if entity.get("scam"):
+            warnings.append("Telegram официально помечает ресурс как скам.")
+        if entity.get("fake"):
+            warnings.append("Telegram официально помечает ресурс как фейк.")
+        if entity.get("restricted"):
+            warnings.append("На ресурс наложены ограничения Telegram.")
+        return warnings

@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+*.session
+*.session-journal
+.pytest_cache/
+.ruff_cache/
+mypy_cache/
+
+# Frontend-инструменты локальной проверки
+node_modules/
+package-lock.json
+
+# ОС / редакторы
+.DS_Store
+.idea/
+.vscode/
+*.log

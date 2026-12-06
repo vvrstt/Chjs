@@ -1,0 +1,34 @@
+# Blueprint для Render (https://render.com/docs/blueprint-spec).
+# Можно использовать как есть: New → Blueprint → выберите репозиторий.
+services:
+  - type: web
+    name: chjs-api
+    runtime: python
+    plan: free
+    region: frankfurt          # ближе к аудитории в Европе; можно сменить
+    rootDir: backend           # важно: сервис живёт в backend/
+    buildCommand: pip install --no-cache-dir -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.4
+      - key: BOT_TOKEN
+        sync: false            # синхронизировать вручную в Dashboard
+      - key: API_ID
+        sync: false
+      - key: API_HASH
+        sync: false
+      - key: TELETHON_SESSION
+        sync: false
+      - key: WEBAPP_URL
+        sync: false
+      - key: POSTS_LIMIT
+        value: "50"
+      - key: PARTICIPANTS_LIMIT
+        value: "100"
+      - key: CACHE_TTL_SECONDS
+        value: "900"
+      - key: LOG_LEVEL
+        value: INFO

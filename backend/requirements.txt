@@ -1,0 +1,9 @@
+# Зависимости бэкенда Chjs.
+# Специально без pandas/numpy: 512 MB RAM на бесплатном Render.
+# Python на Render: 3.11 (см. runtime.txt).
+fastapi==0.165.2
+uvicorn[standard]==0.55.0
+aiogram==3.27.0
+telethon==1.46.0
+cachetools==8.0.5
+python-dotenv==1.2.4

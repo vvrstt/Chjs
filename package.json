@@ -1,0 +1,11 @@
+{
+  "name": "chjs-dev",
+  "private": true,
+  "description": "Локальные инструменты разработки Chjs (не нужны для деплоя)",
+  "scripts": {
+    "check": "node --check frontend/app.js && node --check frontend/config.js"
+  },
+  "devDependencies": {
+    "jsdom": "^25.0.1"
+  }
+}

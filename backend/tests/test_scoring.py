@@ -1,0 +1,173 @@
+"""Тесты скоринга и статистики: чистые функции, без Telethon-сети."""
+
+import os
+from datetime import datetime, timedelta, timezone
+
+from backend.analyzer import (
+    TelegramAnalyzer,
+    _audience_signals,
+    _build_risk,
+    _post_signals,
+    _signal,
+    normalize_target,
+)
+
+
+def make_analyzer() -> TelegramAnalyzer:
+    """Инстанс без подключения к сети: client создаётся, но не используется."""
+
+    # StringSession("") — валидная пустая строка (как после StringSession()).
+    # Без TELEGRAM_TESTS=1 и TELETHON_SESSION тесты не трогают сеть.
+    return TelegramAnalyzer(
+        api_id=int(os.getenv("API_ID", "1")),
+        api_hash=os.getenv("API_HASH", "0" * 32),
+        session_string=os.getenv("TELETHON_SESSION", ""),
+        posts_limit=50,
+        participants_limit=100,
+    )
+
+
+def posts_from_views(views, *, reactions=0, comments=0, forwards=0, days_step=1):
+    start = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    return [
+        {
+            "views": value,
+            "reactions": reactions,
+            "forwards": forwards,
+            "comments": comments,
+            "date": start + timedelta(days=index * days_step),
+            "author": None,
+        }
+        for index, value in enumerate(views)
+    ]
+
+
+def test_stats_on_flat_views_has_low_cv():
+    analyzer = make_analyzer()
+    posts = posts_from_views([10_000, 10_050, 9_980, 10_020, 10_010, 9_990, 10_030, 10_000])
+    stats = analyzer._build_stats(posts, 50_000, "channel")
+    assert stats["posts_analyzed"] == 8
+    assert stats["cv_percent"] < 1
+    assert stats["er_percent"] == 20.02
+    signals = _post_signals(
+        "channel", stats, subscribers=50_000, reactions_enabled=True, comments_enabled=False
+    )
+    codes = {signal.code for signal in signals}
+    assert "flat_views" in codes
+
+
+def test_stats_er_calculation():
+    analyzer = make_analyzer()
+    posts = posts_from_views([1_000] * 10, reactions=5, forwards=2, comments=1)
+    stats = analyzer._build_stats(posts, 100_000, "channel")
+    assert stats["avg_views"] == 1_000
+    assert stats["median_views"] == 1_000
+    assert stats["er_percent"] == 1.0
+    assert stats["engagement_percent"] == 0.8
+    # 10 постов на интервале в 9 дней → 1.11 поста в день
+    assert stats["posts_per_day"] == 1.11
+    assert stats["views_series"] == [1_000] * 10
+
+
+def test_missing_views_is_safe():
+    analyzer = make_analyzer()
+    posts = posts_from_views([None, None])
+    stats = analyzer._build_stats(posts, None, "group")
+    assert stats["posts_with_views"] == 0
+    assert stats["avg_views"] is None
+    assert stats["er_percent"] is None
+
+
+def test_low_reach_flagged_for_channel():
+    analyzer = make_analyzer()
+    posts = posts_from_views([500, 520, 480, 510, 490, 505, 495, 500], reactions=1)
+    stats = analyzer._build_stats(posts, 200_000, "channel")
+    signals = _post_signals(
+        "channel", stats, subscribers=200_000, reactions_enabled=True, comments_enabled=False
+    )
+    codes = {signal.code for signal in signals}
+    assert "very_low_reach" in codes
+
+
+def test_healthy_channel_has_no_high_signals():
+    analyzer = make_analyzer()
+    views = [7_500, 9_100, 8_300, 12_800, 8_900, 7_100, 18_500, 9_300, 8_100, 9_900]
+    posts = posts_from_views(views, reactions=40, forwards=6, comments=12)
+    stats = analyzer._build_stats(posts, 30_000, "channel")
+    signals = _post_signals(
+        "channel", stats, subscribers=30_000, reactions_enabled=True, comments_enabled=True
+    )
+    assert all(signal.points < 15 for signal in signals)
+    risk = _build_risk(signals, confidence="medium")
+    assert risk["level"] in {"low", "medium"}
+
+
+def test_view_spikes_flagged():
+    analyzer = make_analyzer()
+    views = [5_000, 5_100, 4_900, 5_050, 4_950, 5_200, 60_000, 5_000, 5_100, 4_900]
+    posts = posts_from_views(views, reactions=60, forwards=10, comments=8)
+    stats = analyzer._build_stats(posts, 20_000, "channel")
+    assert stats["outlier_posts"] >= 1
+    signals = _post_signals(
+        "channel", stats, subscribers=20_000, reactions_enabled=True, comments_enabled=True
+    )
+    assert "view_spikes" in {signal.code for signal in signals}
+
+
+def test_zero_reactions_flagged():
+    analyzer = make_analyzer()
+    posts = posts_from_views([15_000] * 10)
+    stats = analyzer._build_stats(posts, 100_000, "channel")
+    signals = _post_signals(
+        "channel", stats, subscribers=100_000, reactions_enabled=True, comments_enabled=False
+    )
+    assert "zero_reactions" in {signal.code for signal in signals}
+
+
+def test_audience_quality_signals():
+    quality = {
+        "available": True,
+        "participants_sampled": 100,
+        "no_photo_percent": 82.0,
+        "no_photo_count": 82,
+        "no_username_percent": 91.0,
+        "deleted_percent": 18.0,
+        "bots_percent": 12.0,
+        "messages_sampled": 50,
+        "distinct_authors": 10,
+        "author_diversity_percent": 20.0,
+    }
+    codes = {signal.code for signal in _audience_signals(quality)}
+    assert {"no_photo_70", "no_username_80", "deleted_15", "bots_share", "low_author_diversity"} <= codes
+
+
+def test_risk_levels_and_cap():
+    low = _build_risk([], confidence="high")
+    assert low["level"] == "low" and low["score"] == 0
+
+    medium = _build_risk([_signal("a", "A", "a", 40, "medium")], confidence="high")
+    assert medium["level"] == "medium" and medium["score"] == 40
+
+    high = _build_risk(
+        [_signal("a", "A", "a", 50, "high"), _signal("b", "B", "b", 80, "high")],
+        confidence="high",
+    )
+    assert high["level"] == "high" and high["score"] == 100
+
+
+def test_target_normalization_variants():
+    assert normalize_target("@Durov")["value"] == "durov"
+    assert normalize_target("https://t.me/telegram?tab=1")["value"] == "telegram"
+    assert normalize_target("t.me/+AbCdEf123")["kind"] == "invite"
+    assert normalize_target("https://t.me/joinchat/AbCdEf123")["kind"] == "invite"
+    assert normalize_target("tg://resolve?domain=durov")["value"] == "durov"
+
+
+def test_invalid_targets():
+    import pytest
+
+    from backend.analyzer import InvalidTargetError
+
+    for bad in ("", "https://example.com/channel", "@a", "not a link"):
+        with pytest.raises(InvalidTargetError):
+            normalize_target(bad)
