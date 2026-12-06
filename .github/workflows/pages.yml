@@ -23,9 +23,12 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - name: Setup Pages
+        id: pages
         uses: actions/configure-pages@v5
         with:
           # Если Pages ещё не включён, попробуем включить с GitHub Actions.
@@ -39,3 +42,21 @@ jobs:
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4
+
+      - name: Диагностика при ошибке деплоя
+        if: failure()
+        run: |
+          echo "::group::Pages configuration"
+          curl -sS -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/pages" | head -c 2000 || true
+          echo
+          echo "::endgroup::"
+          echo "::group::Deploy statuses"
+          curl -sS -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/deployments?environment=github-pages&per_page=1" \
+            | head -c 2000 || true
+          echo
+          echo "::endgroup::"
+          echo "Если здесь пусто или 403 — смотрите вкладку Deployments/Environments репозитория."
