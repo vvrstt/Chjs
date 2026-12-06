@@ -17,6 +17,9 @@ jobs:
     defaults:
       run:
         working-directory: backend
+    env:
+      # Тесты импортируют `backend.*`, поэтому корень репозитория должен быть в PYTHONPATH.
+      PYTHONPATH: ${{ github.workspace }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
