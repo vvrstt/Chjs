@@ -92,6 +92,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             api_hash=settings.api_hash,
             session_string=settings.telethon_session,
             posts_limit=settings.posts_limit,
+            window_days=settings.window_days,
             participants_limit=settings.participants_limit,
             cache_ttl=settings.cache_ttl,
             cache_size=settings.cache_size,
@@ -243,6 +244,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "ok": True,
             "limits": {
                 "posts": settings.posts_limit,
+                "window_days": settings.window_days,
                 "participants": settings.participants_limit,
             },
             "cache": {"ttl_seconds": settings.cache_ttl, "max_items": settings.cache_size},

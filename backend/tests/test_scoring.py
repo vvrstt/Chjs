@@ -9,6 +9,7 @@ from backend.analyzer import (
     _build_risk,
     _post_signals,
     _signal,
+    _slice_signals,
     normalize_target,
 )
 
@@ -242,3 +243,123 @@ def test_chat_gets_no_low_reach_signal():
         "supergroup", stats, subscribers=None, reactions_enabled=None, comments_enabled=False, is_chat=True
     )
     assert "very_low_reach" not in {item.code for item in chat}
+
+
+# --- окно по дате, срезы, зрелые посты -------------------------------------
+
+
+def posts_with_dates(days_ago_list, views_list=None):
+    now = datetime.now(timezone.utc)
+    result = []
+    for index, days in enumerate(days_ago_list):
+        result.append(
+            {
+                "views": (views_list or [1000] * len(days_ago_list))[index],
+                "reactions": 5,
+                "forwards": 1,
+                "comments": 0,
+                "date": now - timedelta(days=days),
+                "author": None,
+            }
+        )
+    return result
+
+
+def test_mature_posts_excludes_recent():
+    analyzer = make_analyzer()
+    posts = posts_with_dates([1, 3, 7, 10, 30], [500, 600, 1000, 1100, 1200])
+    mature = analyzer._mature_posts(posts)
+    # Посты 7, 10 и 30 дней назад — зрелые (>= 7 дней).
+    assert len(mature) == 3
+    assert {post["views"] for post in mature} == {1000, 1100, 1200}
+
+
+def test_period_slices_split_by_30_days():
+    analyzer = make_analyzer()
+    posts = posts_with_dates([1, 5, 15, 40, 50, 75, 85, 200], [100, 200, 300, 400, 500, 600, 700, 800])
+    period = analyzer._build_period(posts, requested_days=90, reached_limit=False)
+    slices = period["slices"]
+    assert len(slices) == 3
+    assert slices[0]["posts"] == 3  # 1, 5, 15 дней
+    assert slices[1]["posts"] == 2  # 40, 50
+    assert slices[2]["posts"] == 2  # 75, 85
+    # Пост 200 дней назад в окно не попадает: 7 из 8 постов разложены по срезам.
+    assert sum(item["posts"] for item in slices) == 7
+
+
+def test_period_median_uses_mature_only():
+    analyzer = make_analyzer()
+    # Свежие посты (1–3 дня) с заниженными просмотрами не должны тянуть медиану вниз.
+    posts = posts_with_dates([1, 2, 3, 10, 20, 30], [10, 10, 10, 1000, 1100, 1200])
+    period = analyzer._build_period(posts, requested_days=90, reached_limit=False)
+    assert period["mature_posts"] == 3
+    assert period["mature_median_views"] == 1100
+
+
+def test_period_reports_truncation():
+    analyzer = make_analyzer()
+    posts = posts_with_dates([i for i in range(1, 50)])
+    period = analyzer._build_period(posts, requested_days=90, reached_limit=True)
+    assert period["truncated_by_limit"] is True
+
+
+def test_slice_signal_detects_reach_shelf():
+    """Охват обвалился после прошлого месяца — это «полка»."""
+    period = {
+        "slices": [
+            {"posts": 10, "median_views": 200},
+            {"posts": 10, "median_views": 1200},
+            {"posts": 10, "median_views": 1150},
+        ]
+    }
+    codes = {item.code for item in _slice_signals(period)}
+    assert "reach_shelf" in codes
+
+
+def test_slice_signal_detects_spike():
+    period = {
+        "slices": [
+            {"posts": 10, "median_views": 3000},
+            {"posts": 10, "median_views": 800},
+            {"posts": 10, "median_views": 750},
+        ]
+    }
+    codes = {item.code for item in _slice_signals(period)}
+    assert "reach_spike" in codes
+
+
+def test_slice_signal_quiet_on_flat_reach():
+    period = {
+        "slices": [
+            {"posts": 10, "median_views": 1000},
+            {"posts": 10, "median_views": 1050},
+            {"posts": 10, "median_views": 980},
+        ]
+    }
+    assert _slice_signals(period) == []
+
+
+def test_slice_signal_ignores_small_slices():
+    """Срез из 2 постов статистически ничего не значит."""
+    period = {
+        "slices": [
+            {"posts": 2, "median_views": 10},
+            {"posts": 10, "median_views": 1000},
+            {"posts": 10, "median_views": 1000},
+        ]
+    }
+    assert _slice_signals(period) == []
+
+
+def test_posts_limit_allows_300():
+    analyzer = TelegramAnalyzer(
+        api_id=1, api_hash="0" * 32, session_string="", posts_limit=999
+    )
+    assert analyzer.posts_limit == 300
+
+
+def test_window_days_clamped():
+    analyzer = TelegramAnalyzer(
+        api_id=1, api_hash="0" * 32, session_string="", window_days=1
+    )
+    assert analyzer.window_days == 7
