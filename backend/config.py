@@ -88,6 +88,8 @@ class Settings:
     serve_frontend: bool = False
     disable_bot: bool = False
     log_level: str = "INFO"
+    # Подписка: сколько анализов даём бесплатно за неделю.
+    free_analyses_per_week: int = 3
 
     # -- жизненный цикл ----------------------------------------------------
 
@@ -129,6 +131,7 @@ class Settings:
             rate_limit_per_minute=_env_int("RATE_LIMIT_PER_MINUTE", 20),
             serve_frontend=_env_bool("SERVE_FRONTEND", False),
             disable_bot=_env_bool("DISABLE_BOT", False),
+            free_analyses_per_week=_env_int("FREE_ANALYSES_PER_WEEK", 3),
             log_level=_env("LOG_LEVEL", "INFO").upper(),
         )
         return settings

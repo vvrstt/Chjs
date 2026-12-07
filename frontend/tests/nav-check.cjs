@@ -41,7 +41,7 @@ check("в CSS есть отступ под нижнее меню", /padding-bott
 check("нижнее меню закреплено", /\.bottomnav\s*\{[^}]*position:\s*fixed/.test(css));
 
 // --- История, сравнение, профиль ------------------------------------------
-for (const id of ["historyBlock", "historyList", "compareForm", "compareList", "profileName", "planWaitBtn"]) {
+for (const id of ["historyBlock", "historyList", "compareForm", "compareList", "profileName", "planCard", "promoForm", "promoInput"]) {
   check(`#${id} есть в разметке`, Boolean(doc.getElementById(id)));
 }
 check("блок истории скрыт при пустой истории", doc.getElementById("historyBlock").hasAttribute("hidden"));

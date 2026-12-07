@@ -4,10 +4,13 @@ import os
 
 from backend.analyzer import TelegramAnalyzer
 from backend.themes import (
-    BASE_CPM_RUB,
     CATEGORIES,
     STEMS,
+    UPPER_BOUND_BUMP,
+    apply_upper_bump,
+    auto_ctr,
     classify,
+    cpm_mid,
     cpm_range,
 )
 
@@ -20,10 +23,20 @@ def make_analyzer() -> TelegramAnalyzer:
     )
 
 
-def test_taxonomy_has_27_categories():
-    assert len(CATEGORIES) == 27
+def test_taxonomy_has_market_categories():
+    # 30 ниш из справочника цен + 4 служебные (ставки, эзотерика,
+    # животные, трэш), которых в справочнике нет.
+    assert len(CATEGORIES) == 34
     codes = [item["code"] for item in CATEGORIES]
-    assert len(set(codes)) == 27
+    assert len(set(codes)) == 34
+    for item in CATEGORIES:
+        assert 0 < item["low"] < item["high"], item["code"]
+
+
+def test_upper_bound_bumped_by_30_percent():
+    for item in CATEGORIES:
+        assert apply_upper_bump(item["high"]) == round(item["high"] * 1.3 / 10) * 10
+    assert UPPER_BOUND_BUMP == 1.3
 
 
 def test_every_category_has_stems():
@@ -32,12 +45,21 @@ def test_every_category_has_stems():
 
 
 def test_market_order_trash_cheaper_than_news_cheaper_than_crypto():
-    by_code = {item["code"]: item["cpm"] for item in CATEGORIES}
-    assert by_code["trash"] < by_code["humor"]
-    # Региональные новости дешевле федеральных: локальная аудитория платит меньше.
-    assert by_code["news_region"] < by_code["news"] < by_code["it"]
+    by_code = {item["code"]: cpm_mid(item) for item in CATEGORIES}
+    # Юмор — самая дешёвая ниша из справочника. Трэш/18+ дешевле среднего,
+    # но не «самый дешёвый»: серый трафик сам по себе не обесценивает рекламу.
+    assert by_code["humor"] == min(by_code.values())
+    assert by_code["trash"] < by_code["news"]
+    assert by_code["humor"] < by_code["news"] < by_code["it"]
     assert by_code["it"] < by_code["business"] < by_code["crypto"]
-    assert by_code["crypto"] < by_code["realty"]
+    assert by_code["crypto"] < by_code["realty"] < by_code["law"]
+
+
+def test_price_list_bounds_are_sane():
+    """Каждый диапазон — из справочника: low < high, порядок величин реальный."""
+    for item in CATEGORIES:
+        assert 100 <= item["low"] < item["high"] <= 8500, item["code"]
+        assert (item["high"] - item["low"]) / item["high"] < 0.85, item["code"]
 
 
 def test_classify_crypto_channel():
@@ -58,7 +80,7 @@ def test_classify_humor_is_cheap():
         texts=["Смешные коты", "Прикол дня"],
     )
     assert result.code == "humor"
-    assert result.cpm_multiplier <= 0.5
+    assert result.cpm_high <= 600  # дешёвая ниша: верх с запасом ≈585 ₽
 
 
 def test_classify_realty_is_expensive():
@@ -68,14 +90,18 @@ def test_classify_realty_is_expensive():
         texts=["Квартиры в новостройках", "Ипотека под 6%"],
     )
     assert result.code == "realty"
-    assert result.cpm_multiplier >= 3.0
+    assert result.cpm_low >= 3500
+    assert result.cpm_mid >= 5000
 
 
 def test_classify_unknown_channel_returns_no_label():
     result = classify(title="", description="", texts=["Сегодня хорошая погода", "Купил хлеб"])
     assert result.code is None
     assert result.label is None
-    assert result.cpm_multiplier == 1.0
+    # Совсем нет сигналов — пустой диапазон; диапазон по умолчанию
+    # подставляет анализатор через cpm_range(None).
+    assert result.cpm_low == 0
+    assert cpm_range(None)["mid"] > 0
 
 
 def test_classify_empty_input_is_safe():
@@ -101,15 +127,31 @@ def test_stop_words_prevent_false_positives():
 
 
 def test_cpm_range_crypto_above_median():
-    crypto = cpm_range(2.8)
-    median = cpm_range(1.0)
+    crypto = cpm_range("crypto")
+    median = cpm_range(None)
     assert crypto["mid"] > median["mid"]
     assert crypto["low"] < crypto["mid"] < crypto["high"]
 
 
-def test_base_cpm_reference():
-    assert BASE_CPM_RUB == 700
-    assert cpm_range(1.0)["mid"] == 700
+def test_cpm_range_matches_price_list():
+    """Диапазоны должны совпадать со справочником (низ) и верхом +30%."""
+    crypto = cpm_range("crypto")
+    assert crypto["low"] == 2000
+    assert crypto["mid"] == 3400
+    assert crypto["high"] == apply_upper_bump(4800)
+    law = cpm_range("law")
+    assert law["low"] == 4000
+    assert law["mid"] == cpm_mid({"low": 4000, "high": 8500})
+    assert law["high"] == apply_upper_bump(8500)
+
+
+def test_auto_ctr_follows_niche_demand():
+    assert auto_ctr("максимальный")["percent"] > auto_ctr("средний")["percent"]
+    assert auto_ctr("средний")["percent"] > auto_ctr("низкий")["percent"]
+    assert auto_ctr(None)["percent"] == 1.2
+    low = auto_ctr("низкий")
+    assert 0.5 <= low["percent"] <= 3.0
+    assert low["source"] == "theme"
 
 
 def test_build_theme_uses_posts_and_description():

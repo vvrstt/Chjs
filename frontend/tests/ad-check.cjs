@@ -47,11 +47,12 @@ const payload = {
     { index: 1, posts: 20, median_views: 10500 },
     { index: 2, posts: 20, median_views: 9800 }
   ], truncated_by_limit: false },
-  theme: { code: "crypto", label: "Крипта / трейдинг", confidence: 0.82, cpm_multiplier: 2.8, matches: 45, total_posts: 60, cpm: { low: 1270, mid: 1960, high: 2650 } },
+  theme: { code: "crypto", label: "Крипта / трейдинг", confidence: 0.82, matches: 45, total_posts: 60, demand: "очень высокий", cpm: { low: 2000, mid: 3400, high: 6240 } },
   ad: {
     reach_estimate: 10000,
-    price: { low: 12700, mid: 19600, high: 26500, currency: "RUB" },
-    cpm: { low: 1270, mid: 1960, high: 2650, unit: "RUB/1000 просмотров" },
+    price: { low: 20000, mid: 34000, high: 62400, currency: "RUB" },
+    cpm: { low: 2000, mid: 3400, high: 6240, unit: "RUB/1000 просмотров" },
+    ctr: { percent: 2, source: "theme", reason: "спрос в нише: очень высокий", clicks: 200, cpc: 170 },
     reach_per_1000_subscribers: 10,
     revenue_per_1000_views: 1.96,
     disclaimer: "Ориентир для торга, а не приговор: цена зависит от формата, нативности, эксклюзивности и сезона. Просмотры ≠ уникальные люди."
@@ -84,7 +85,7 @@ whenReady(win, () => {
 
     // Вердикт: вводим цену выше рынка
     const price = doc.getElementById("potPrice");
-    price.value = "30000";
+    price.value = "50000";
     price.dispatchEvent(new win.Event("input", { bubbles: true }));
     check("вердикт появился", !doc.getElementById("potVerdict").hidden);
     check("дорого распознано", /Дороже рынка/.test(doc.getElementById("potVerdict").textContent));
@@ -96,9 +97,12 @@ whenReady(win, () => {
     check("дешевле рынка распознано", /Дешевле рынка/.test(doc.getElementById("potVerdict").textContent));
 
     // Цена в рынке
-    price.value = "19600";
+    price.value = "34000";
     price.dispatchEvent(new win.Event("input", { bubbles: true }));
     check("цена в рынке", /в рынке/i.test(doc.getElementById("potVerdict").textContent));
+
+    // Прогноз переходов должен соответствовать серверному CTR (2%).
+    check("переходов 200 при CTR 2%", /≈ 200 /.test(doc.getElementById("potVerdict").textContent));
 
     // Смена валюты
     doc.querySelector('[data-cur="USD"]').dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
@@ -106,11 +110,17 @@ whenReady(win, () => {
     const usdText = [...doc.querySelectorAll(".potential__metric-value")].map((n) => n.textContent).join(" ");
     check("цена пересчитана в доллары", /\$/.test(usdText));
 
-    // Смена CTR
-    const before = doc.getElementById("potVerdict").textContent;
-    doc.querySelector('[data-ctr="3"]').dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
-    check("CTR 3% активен", doc.querySelector('[data-ctr="3"]').classList.contains("is-active"));
-    check("прогноз переходов изменился", doc.getElementById("potVerdict").textContent !== before);
+    // CTR больше не выбирается вручную: пресетов нет, значение приходит с сервера.
+    check("пресетов CTR нет в разметке", !doc.querySelector("[data-ctr]"));
+    check("подпись CTR объясняет автоматический расчёт", /тематик/i.test(doc.getElementById("potCtrNote").textContent));
+    check("CTR темы показан в цифрах", /CTR ниши/.test(
+      [...doc.querySelectorAll(".potential__metric-label")].map((n) => n.textContent).join(" ")
+    ));
+
+    // Евро из списка валют убран, ₽ и $ остались.
+    const currencies = [...doc.querySelectorAll("[data-cur]")].map((n) => n.dataset.cur);
+    check("валюты только RUB и USD", currencies.join(",") === "RUB,USD");
+    check("евро отсутствует", !/€/.test(doc.getElementById("potCurrency").textContent));
 
     // Чат: реклама не показывается
     const chatPayload = { ...payload, ad: null, theme: null, entity: { ...payload.entity, type: "supergroup", type_label: "Супергруппа" },

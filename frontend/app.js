@@ -52,7 +52,18 @@
     potGrid: $("potGrid"),
     potPrice: $("potPrice"),
     potCurrency: $("potCurrency"),
-    potCtr: $("potCtr"),
+    potCtrNote: $("potCtrNote"),
+    planCard: $("planCard"),
+    planBadge: $("planBadge"),
+    planTitle: $("planTitle"),
+    planText: $("planText"),
+    planQuota: $("planQuota"),
+    planBarFill: $("planBarFill"),
+    planQuotaText: $("planQuotaText"),
+    promoForm: $("promoForm"),
+    promoInput: $("promoInput"),
+    promoSubmit: $("promoSubmit"),
+    promoNote: $("promoNote"),
     potVerdict: $("potVerdict"),
     potDisclaimer: $("potDisclaimer"),
     periodCard: $("periodCard"),
@@ -127,13 +138,16 @@
     compare: [],
     compareBusy: false,
     currency: "RUB",
-    ctr: 1.5
+    subscription: null
   };
 
   // Курсы — грубые ориентиры, чтобы пересчитать валюту. Обновляются вручную
   // вместе с таблицей CPM: точность здесь не критична, важен порядок.
-  const FX = { RUB: 1, USD: 100, EUR: 105 };
-  const CURRENCY_SYMBOL = { RUB: "₽", USD: "$", EUR: "€" };
+  // Курсы — ориентир для пересчёта; € в интерфейсе нет, только ₽ и $.
+  const FX = { RUB: 1, USD: 100 };
+  const CURRENCY_SYMBOL = { RUB: "₽", USD: "$" };
+  // CTR больше не выбирается вручную: сервер считает его по тематике.
+  const FALLBACK_CTR = 1.2;
   const POTENTIAL_KEY = "chjs_potential_prefs_v1";
 
   const TABS = ["home", "compare", "catalog", "profile"];
@@ -404,9 +418,10 @@
       throw new ApiError(
         error.message || "Ошибка " + response.status,
         hintForCode(error.code),
-        { code: error.code, retryAfter: error.retry_after }
+        { code: error.code, retryAfter: error.retry_after, subscription: error.subscription }
       );
     }
+    if (payload.subscription) applySubscription(payload.subscription);
     return payload.data;
   }
 
@@ -433,6 +448,7 @@
       this.hint = hint || "";
       this.code = meta && meta.code;
       this.retryAfter = meta && meta.retry_after;
+      this.subscription = meta && meta.subscription;
     }
   }
 
@@ -452,6 +468,10 @@
         return "Сессия TELETHON_SESSION устарела — обновите её на Render.";
       case "analyzer_unavailable":
         return "Telegram-клиент на сервере не подключён. Проверьте переменные окружения.";
+      case "weekly_limit_reached":
+        return "Бесплатные 3 проверки в неделю закончились. Откройте «Профиль» и введите промокод — премиум снимает лимит.";
+      case "promo_invalid":
+        return "Проверьте код: он чувствителен к регистру только в мелочах — попробуйте ещё раз в «Профиле».";
       case "not_found":
       case "invalid_target":
         return "Проверьте ссылку: @username, https://t.me/username или t.me/+invite.";
@@ -477,6 +497,7 @@
   }
 
   function showError(err) {
+    if (err instanceof ApiError && err.subscription) applySubscription(err.subscription);
     const title = err instanceof ApiError ? err.message : "Что-то пошло не так";
     const hint = err instanceof ApiError ? err.hint : String(err && err.message ? err.message : err);
     el.errorTitle.textContent = title;
@@ -751,7 +772,6 @@
     try {
       const raw = JSON.parse(window.localStorage.getItem(POTENTIAL_KEY) || "{}");
       if (raw.currency && FX[raw.currency]) state.currency = raw.currency;
-      if (typeof raw.ctr === "number" && raw.ctr > 0) state.ctr = raw.ctr;
     } catch (_) {
       /* noop */
     }
@@ -761,7 +781,7 @@
     try {
       window.localStorage.setItem(
         POTENTIAL_KEY,
-        JSON.stringify({ currency: state.currency, ctr: state.ctr })
+        JSON.stringify({ currency: state.currency })
       );
     } catch (_) {
       /* noop */
@@ -817,6 +837,16 @@
         )
       );
       grid.push(adMetric("CPM ниши", ad.cpm.low + "–" + ad.cpm.high + " ₽", "за 1000 просмотров"));
+      if (ad.ctr && ad.ctr.percent) {
+        grid.push(
+          adMetric(
+            "CTR ниши",
+            String(ad.ctr.percent).replace(".", ",") + "%",
+            "прогноз ≈ " + num(ad.ctr.clicks || 0) + " переходов",
+            "neutral"
+          )
+        );
+      }
       if (ad.reach_per_1000_subscribers != null) {
         const tone = ad.reach_per_1000_subscribers < 10 ? "bad" : ad.reach_per_1000_subscribers < 20 ? "warn" : "ok";
         grid.push(
@@ -834,6 +864,13 @@
     el.potDisclaimer.textContent = ad
       ? ad.disclaimer
       : "Данных для оценки цены нет: нужны зрелые посты с просмотрами.";
+
+    if (el.potCtrNote) {
+      const ctr = ad && ad.ctr;
+      el.potCtrNote.textContent = ctr && ctr.percent
+        ? "Считается по тематике: " + String(ctr.percent).replace(".", ",") + "% · " + (ctr.reason || "спрос в нише")
+        : "Считается автоматически по тематике канала.";
+    }
 
     updateAdVerdict(data);
   }
@@ -902,11 +939,16 @@
     // CPM введённой цены и прогноз переходов
     const reach = ad.reach_estimate || 0;
     const cpmActual = reach ? Math.round((rub / reach) * 1000) : null;
-    const clicks = Math.round((reach * state.ctr) / 100);
+    // CTR приходит с сервера вместе с тематикой; локальный пресет — только
+    // запасной вариант, если поле не пришло (старый кэш ответа).
+    const ctrPercent = ad.ctr && ad.ctr.percent ? ad.ctr.percent : FALLBACK_CTR;
+    const clicks = Math.round((reach * ctrPercent) / 100);
     const cpc = clicks ? rub / clicks : null;
     const bits = [];
     if (cpmActual) bits.push("ваш CPM — " + num(cpmActual) + " ₽");
-    bits.push("переходов ≈ " + num(clicks) + " при CTR " + String(state.ctr).replace(".", ",") + "%");
+    const ctrText = String(ctrPercent).replace(".", ",");
+    bits.push("переходов ≈ " + num(clicks) + " при CTR " + ctrText + "%");
+    if (ad.ctr && ad.ctr.reason) bits.push(ad.ctr.reason);
     if (cpc) bits.push("цена перехода ≈ " + money(Math.round(cpc)));
 
     el.potVerdict.hidden = false;
@@ -940,30 +982,12 @@
       });
     }
 
-    if (el.potCtr) {
-      el.potCtr.addEventListener("click", (event) => {
-        const button = event.target.closest("[data-ctr]");
-        if (!button) return;
-        state.ctr = Number(button.dataset.ctr);
-        el.potCtr.querySelectorAll("[data-ctr]").forEach((node) => {
-          node.classList.toggle("is-active", Number(node.dataset.ctr) === state.ctr);
-        });
-        saveAdPrefs();
-        updateAdVerdict(state.current);
-        haptic("light");
-      });
-    }
   }
 
   function syncAdControls() {
     if (el.potCurrency) {
       el.potCurrency.querySelectorAll("[data-cur]").forEach((node) => {
         node.classList.toggle("is-active", node.dataset.cur === state.currency);
-      });
-    }
-    if (el.potCtr) {
-      el.potCtr.querySelectorAll("[data-ctr]").forEach((node) => {
-        node.classList.toggle("is-active", Number(node.dataset.ctr) === state.ctr);
       });
     }
   }
@@ -1801,6 +1825,134 @@
   }
 
   /* ------------------------------------------------------------------ */
+  /* Подписка: 3 анализа в неделю или премиум по промокоду              */
+  /* ------------------------------------------------------------------ */
+
+  function applySubscription(sub) {
+    if (!sub) return;
+    state.subscription = sub;
+    renderSubscription(sub);
+  }
+
+  function renderSubscription(sub) {
+    if (!el.planCard || !sub) return;
+
+    const premium = Boolean(sub.is_premium);
+    el.planBadge.textContent = premium ? "Премиум" : "Бесплатно";
+    el.planBadge.className = "badge " + (premium ? "badge--ok" : "badge--neutral");
+
+    if (premium) {
+      el.planTitle.textContent = sub.premium_forever ? "Премиум навсегда" : "Премиум";
+      el.planText.textContent = "Анализов без ограничений. Спасибо, что вы с нами!";
+      el.planQuota.hidden = true;
+    } else {
+      const limit = Number(sub.free_limit) || 3;
+      const used = Number(sub.used) || 0;
+      const left = Math.max(0, Number(sub.left != null ? sub.left : limit - used));
+      el.planTitle.textContent = left ? "Осталось " + left + " из " + limit : "Лимит на неделю исчерпан";
+      el.planText.textContent = left
+        ? "Бесплатно доступно " + limit + " проверки каналов за неделю. С подпиской — без ограничений."
+        : "Следующие " + limit + " проверки откроются " + pluralDays(sub.resets_in_seconds) + ". Промокод снимает лимит сразу.";
+      el.planQuota.hidden = false;
+      el.planBarFill.style.width = Math.round(((limit - left) / Math.max(1, limit)) * 100) + "%";
+      el.planBarFill.className = "plan__bar-fill" + (left ? "" : " is-full");
+      el.planQuotaText.textContent = "Использовано " + used + " из " + limit + " · сброс " + pluralDays(sub.resets_in_seconds);
+    }
+
+    // Уже активированный промокод: поле больше не нужно.
+    if (sub.promo_used) {
+      el.promoInput.value = sub.promo_used;
+      el.promoInput.disabled = true;
+      el.promoSubmit.disabled = true;
+      el.promoNote.textContent = premium ? "Промокод активирован." : "Промокод уже использован.";
+      el.promoNote.className = "plan__promo-note is-ok";
+    }
+  }
+
+  function pluralDays(seconds) {
+    const days = Math.max(1, Math.ceil((Number(seconds) || 0) / 86400));
+    const mod10 = days % 10;
+    const mod100 = days % 100;
+    let word = "дней";
+    if (mod10 === 1 && mod100 !== 11) word = "день";
+    else if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) word = "дня";
+    return "через " + days + " " + word;
+  }
+
+  async function loadSubscription() {
+    if (!el.planCard || state.apiBase === null) return;
+    if (!tg || !tg.initData) {
+      // Без Telegram подписки нет — честно показываем это в профиле.
+      if (el.planBadge) el.planBadge.textContent = "Только в Telegram";
+      if (el.planQuota) el.planQuota.hidden = true;
+      if (el.promoForm) el.promoForm.hidden = true;
+      return;
+    }
+    try {
+      const response = await window.fetch(state.apiBase + "/api/subscription", {
+        method: "GET",
+        headers: { "X-Telegram-Init-Data": tg.initData }
+      });
+      const payload = await response.json();
+      if (payload && payload.ok && payload.subscription) applySubscription(payload.subscription);
+    } catch (_) {
+      /* тихо: подписка догрузится при первом анализе */
+    }
+  }
+
+  async function redeemPromo(event) {
+    if (event) event.preventDefault();
+    if (!el.promoInput || !el.promoSubmit) return;
+    const code = (el.promoInput.value || "").trim();
+    if (!code) {
+      el.promoNote.textContent = "Введите промокод.";
+      el.promoNote.className = "plan__promo-note is-bad";
+      el.promoInput.focus();
+      return;
+    }
+    if (!tg || !tg.initData) {
+      el.promoNote.textContent = "Промокоды доступны внутри Telegram.";
+      el.promoNote.className = "plan__promo-note is-bad";
+      return;
+    }
+
+    el.promoSubmit.disabled = true;
+    el.promoNote.textContent = "Проверяем…";
+    el.promoNote.className = "plan__promo-note";
+    try {
+      const response = await window.fetch(state.apiBase + "/api/promo", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Telegram-Init-Data": tg.initData
+        },
+        body: JSON.stringify({ code, init_data: tg.initData })
+      });
+      const payload = await response.json();
+      if (payload && payload.ok) {
+        applySubscription(payload.subscription);
+        el.promoNote.textContent = payload.message || "Промокод активирован.";
+        el.promoNote.className = "plan__promo-note is-ok";
+        haptic("medium");
+      } else {
+        const error = (payload && payload.error) || {};
+        if (error.subscription) applySubscription(error.subscription);
+        el.promoNote.textContent = error.message || "Не удалось активировать промокод.";
+        el.promoNote.className = "plan__promo-note is-bad";
+      }
+    } catch (_) {
+      el.promoNote.textContent = "Сервер не ответил. Попробуйте ещё раз.";
+      el.promoNote.className = "plan__promo-note is-bad";
+    } finally {
+      el.promoSubmit.disabled = Boolean(state.subscription && state.subscription.promo_used);
+    }
+  }
+
+  function bindSubscription() {
+    if (el.promoForm) el.promoForm.addEventListener("submit", redeemPromo);
+  }
+
+  /* ------------------------------------------------------------------ */
   /* Действия                                                           */
   /* ------------------------------------------------------------------ */
 
@@ -1995,6 +2147,8 @@
     bindHistory();
     bindCompare();
     bindPotential();
+    bindSubscription();
+    loadSubscription();
     syncAdControls();
     updateProfile();
     renderHistory();

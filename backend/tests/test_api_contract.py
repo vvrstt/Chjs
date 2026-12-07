@@ -211,3 +211,79 @@ def test_live_smoke_script_is_syntactically_valid():
     script = Path(__file__).resolve().parents[2] / "scripts" / "smoke_live.py"
     assert script.exists()
     ast.parse(script.read_text(encoding="utf-8"))
+
+
+# -- подписка и промокод ---------------------------------------------------
+
+
+def test_ad_exposes_auto_ctr_from_theme(monkeypatch):
+    """CTR считает сервер по тематике — фронтенд его не выбирает."""
+
+    analyzer = make_analyzer()
+
+    async def fake_collect_windowed(target, entity):
+        return fake_posts(), None, False
+
+    class Full:
+        about = "Сигналы по биткоину, трейдингу и альткоинам"
+        participants_count = 100000
+        available_reactions = None
+        linked_chat_id = None
+
+    class FakeClient:
+        async def __call__(self, request):
+            return Full()
+
+    monkeypatch.setattr(analyzer, "_collect_posts_windowed", fake_collect_windowed)
+    analyzer.client = FakeClient()
+
+    result = asyncio.run(analyzer._analyze_channel({"key": "crypto", "display": "@crypto"}, FakeChannel()))
+    ad = result["ad"]
+
+    assert "ctr" in ad
+    ctr = ad["ctr"]
+    assert ctr["source"] == "theme"
+    assert 0.3 <= ctr["percent"] <= 5.0
+    assert ctr["clicks"] > 0
+    assert ctr["cpc"] and ctr["cpc"] > 0
+    assert "спрос" in ctr["reason"]
+
+    # Диапазон темы не уже справочного и не выше него с запасом.
+    from backend.themes import cpm_range
+
+    crypto = cpm_range("crypto")
+    theme_cpm = result["theme"]["cpm"]
+    assert theme_cpm["low"] >= crypto["low"]
+    assert theme_cpm["high"] <= crypto["high"]
+    # Верхняя граница справочника поднята на 30%.
+    assert crypto["high"] == round(4800 * 1.3 / 10) * 10
+
+
+def test_theme_cayload_more_than_humor(monkeypatch):
+    """Дорогая ниша должна давать заметно более высокий CPM, чем дешёвая."""
+
+    from backend.themes import cpm_range
+
+    assert cpm_range("law")["mid"] > cpm_range("humor")["mid"] * 5
+
+
+def test_subscription_defaults_are_free_with_three_analyses():
+    from backend.subscriptions import SubscriptionStore
+
+    store = SubscriptionStore(free_limit=3)
+    snapshot = store.snapshot(123456)
+    assert snapshot["plan"] == "free"
+    assert snapshot["free_limit"] == 3
+    assert snapshot["left"] == 3
+    assert snapshot["is_premium"] is False
+
+
+def test_promo_response_shape():
+    from backend.subscriptions import SubscriptionStore
+
+    store = SubscriptionStore(free_limit=3)
+    ok, message, snapshot = store.redeem(555, "vvrstt")
+    assert ok is True
+    assert isinstance(message, str) and message
+    for key in ("plan", "is_premium", "premium_forever", "free_limit", "used", "left"):
+        assert key in snapshot, key

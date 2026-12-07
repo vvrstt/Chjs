@@ -120,7 +120,17 @@ def main() -> int:
 
     ad = data.get("ad")
     if ad:
-        print(f"      охват: {ad.get('reach_estimate')}, цена: {ad.get('price')}")
+        price = ad.get("price") or {}
+        cpm = ad.get("cpm") or {}
+        ctr = ad.get("ctr") or {}
+        print(f"      охват: {ad.get('reach_estimate')}, "
+              f"цена: {price.get('low')}–{price.get('high')} ₽ (медиана {price.get('mid')})")
+        print(f"      CPM ниши: {cpm.get('low')}–{cpm.get('high')} ₽")
+        if ctr:
+            print(f"      CTR авто: {ctr.get('percent')}% ({ctr.get('reason')}), "
+                  f"переходов ≈ {ctr.get('clicks')}, цена перехода ≈ {ctr.get('cpc')} ₽")
+            check(ctr.get("source") == "theme", "CTR посчитан по тематике", failures)
+            check(0.3 <= float(ctr.get("percent") or 0) <= 5.0, "CTR в разумном коридоре", failures)
 
     risk = data.get("risk") or {}
     print(f"      риск: {risk.get('score')}/100 ({risk.get('label')}), признаков: {risk.get('signals_count')}")
