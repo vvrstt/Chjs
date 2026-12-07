@@ -255,8 +255,9 @@ def test_ad_exposes_auto_ctr_from_theme(monkeypatch):
     theme_cpm = result["theme"]["cpm"]
     assert theme_cpm["low"] >= crypto["low"]
     assert theme_cpm["high"] <= crypto["high"]
-    # Верхняя граница справочника поднята на 30%.
-    assert crypto["high"] == round(4800 * 1.3 / 10) * 10
+    # Обе границы справочника снижены на 30%: это цена сделки, а не прайс.
+    assert crypto["high"] == round(4800 * 0.7 / 10) * 10
+    assert crypto["low"] == round(2000 * 0.7 / 10) * 10
 
 
 def test_theme_cayload_more_than_humor(monkeypatch):
@@ -287,3 +288,49 @@ def test_promo_response_shape():
     assert isinstance(message, str) and message
     for key in ("plan", "is_premium", "premium_forever", "free_limit", "used", "left"):
         assert key in snapshot, key
+
+
+# -- тарифы за звёзды --------------------------------------------------------
+
+
+def test_plans_for_ui_has_three_stars_tiers():
+    from backend.payments import plans_for_ui
+
+    plans = {plan["code"]: plan for plan in plans_for_ui()}
+    assert plans["1m"]["stars"] == 100
+    assert plans["3m"]["stars"] == 210 and plans["3m"]["discount"] == 30
+    assert plans["12m"]["stars"] == 600 and plans["12m"]["discount"] == 50
+    # 100 ★ за месяц — базовая ставка, скидка считается от неё.
+    assert plans["3m"]["base_stars"] == 300
+    assert plans["12m"]["saved_stars"] == 600
+
+
+def test_checkout_payload_is_bound_to_user_and_plan():
+    from backend.payments import build_payload, parse_payload
+
+    payload = build_payload(777, "12m", now=1)
+    user_id, plan_code, _ = parse_payload(payload)
+    assert user_id == 777
+    assert plan_code == "12m"
+
+
+def test_analyze_response_counts_subscription(monkeypatch):
+    """Успешный анализ списывает одну попытку из трёх."""
+
+    from backend.subscriptions import SubscriptionStore
+
+    store = SubscriptionStore(free_limit=3)
+    assert store.snapshot(1)["left"] == 3
+    assert store.can_analyze(1)[0] is True
+    assert store.commit_analysis(1)["left"] == 2
+
+
+def test_paid_subscription_shows_in_snapshot():
+    from backend.subscriptions import SubscriptionStore
+
+    store = SubscriptionStore(free_limit=3)
+    _, _, snapshot = store.apply_purchase(5, 12, charge_id="x", plan_code="12m", stars=600)
+    assert snapshot["is_premium"] is True
+    assert snapshot["left"] is None
+    assert snapshot["can_buy"] is False
+    assert snapshot["last_purchase"] == "12m"

@@ -28,10 +28,10 @@ from typing import Any
 # 1000 просмотров, а не коэффициент: диапазоны из документа не
 # пропорциональны — у дешёвых ниш разброс 3x, у дорогих 2x.
 #
-# ВАЖНО: при загрузке верхняя граница поднимается на 30% (UPPER_BOUND_BUMP).
-# Пользователь просил закладывать запас сверху: справочник описывает
-# средние по рынку, а живые прайсы админов уходят выше.
-UPPER_BOUND_BUMP = 1.3
+# ВАЖНО: справочник даёт «прайс админов» — цены, которые каналы просят
+# в биржах и каталогах. Реальные закрытые сделки обычно дешевле, поэтому
+# ВСЮ вилку опускаем на 30% (MARKET_DISCOUNT): и низ, и верх.
+MARKET_DISCOUNT = 0.7
 
 CATEGORIES: list[dict[str, Any]] = [
     {"code": "humor", "label": "Юмор / мемы", "low": 150, "high": 450, "demand": "низкий"},
@@ -290,8 +290,8 @@ def classify(
         label = f"{leader['label']} + {_category(ranked[1][0])['label']}"
         demand = leader.get("demand")
     else:
-        low = apply_upper_bump(leader["low"])
-        high = apply_upper_bump(leader["high"])
+        low = apply_market_discount(leader["low"])
+        high = apply_market_discount(leader["high"])
         label = leader["label"]
         demand = leader.get("demand")
 
@@ -308,15 +308,14 @@ def classify(
     )
 
 
-def apply_upper_bump(value: int | float, bump: float = UPPER_BOUND_BUMP) -> int:
-    """Верхняя граница диапазона с запасом (+30% по просьбе пользователя).
+def apply_market_discount(value: int | float, factor: float = MARKET_DISCOUNT) -> int:
+    """Прайс из справочника -> реальная цена сделки (−30%).
 
-    Справочник описывает средние по рынку; живые прайсы админов уходят выше,
-    поэтому верх диапазона завышаем на bump, а нижнюю границу оставляем
-    как есть — иначе дешёвые ниши станут выглядеть дороже, чем они есть.
+    Справочник — это то, что админы просят; торг почти всегда заканчивается
+    ниже. Снижаем обе границы одинаково, чтобы вилка ниши не искажалась.
     """
 
-    return int(round(value * bump / 10.0) * 10)
+    return int(round(value * factor / 10.0) * 10)
 
 
 def _blended_cpm(totals: dict[str, float], top: int = 3) -> tuple[int, int]:
@@ -326,8 +325,8 @@ def _blended_cpm(totals: dict[str, float], top: int = 3) -> tuple[int, int]:
     weight_sum = sum(weight for _, weight in ranked)
     if not weight_sum:
         return 0, 0
-    low = sum(_category(code)["low"] * weight for code, weight in ranked) / weight_sum
-    high = sum(apply_upper_bump(_category(code)["high"]) * weight for code, weight in ranked) / weight_sum
+    low = sum(apply_market_discount(_category(code)["low"]) * weight for code, weight in ranked) / weight_sum
+    high = sum(apply_market_discount(_category(code)["high"]) * weight for code, weight in ranked) / weight_sum
     return int(round(low / 10.0) * 10), int(round(high / 10.0) * 10)
 
 
@@ -340,10 +339,12 @@ def cpm_range(code: str | None) -> dict[str, int]:
         median = mids[len(mids) // 2]
         return {"low": int(round(median * 0.6 / 10) * 10), "mid": median, "high": int(round(median * 1.5 / 10) * 10)}
     item = _category(code)
+    low = apply_market_discount(item["low"])
+    high = apply_market_discount(item["high"])
     return {
-        "low": item["low"],
-        "mid": cpm_mid(item),
-        "high": apply_upper_bump(item["high"]),
+        "low": low,
+        "mid": int(round((low + high) / 2)),
+        "high": high,
     }
 
 

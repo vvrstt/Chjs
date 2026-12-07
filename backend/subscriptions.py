@@ -51,18 +51,27 @@ class UserPlan:
     total_analyses: int = 0
     updated_at: float = 0.0
     message_id: int | None = None
+    # Оплаты звёздами: id платежей (для дедупликации) и сумма в звёздах.
+    charges: list[str] = field(default_factory=list)
+    stars_paid: int = 0
+    last_purchase: str | None = None
 
     @property
     def is_premium(self) -> bool:
+        return self.is_premium_at(time.time())
+
+    def is_premium_at(self, now: float) -> bool:
+        """Срок проверяем по переданным часам: store умеет подменять время."""
+
         if self.premium_forever:
             return True
-        return bool(self.premium_until and self.premium_until > time.time())
+        return bool(self.premium_until and self.premium_until > now)
 
     def snapshot(self, *, free_limit: int, now: float | None = None) -> dict[str, Any]:
         """Публичное состояние для фронтенда — без служебных полей."""
 
         current = now if now is not None else time.time()
-        premium = self.is_premium
+        premium = self.is_premium_at(current)
         window_start = self.window_start or current
         resets_in = max(0, int(window_start + WEEK_SECONDS - current))
         used = 0 if premium else min(self.used, free_limit)
@@ -79,6 +88,9 @@ class UserPlan:
             "resets_at": int(window_start + WEEK_SECONDS),
             "total_analyses": self.total_analyses,
             "promo_used": self.promo_used,
+            "stars_paid": self.stars_paid,
+            "last_purchase": self.last_purchase,
+            "can_buy": not premium,
         }
 
 
@@ -139,13 +151,13 @@ class SubscriptionStore:
 
         plan = self.get(user_id)
         snapshot = plan.snapshot(free_limit=self.free_limit, now=self._now())
-        return (plan.is_premium or plan.used < self.free_limit), snapshot
+        return (plan.is_premium_at(self._now()) or plan.used < self.free_limit), snapshot
 
     def commit_analysis(self, user_id: int) -> dict[str, Any]:
         """Списывает одну попытку после успешного анализа."""
 
         plan = self.get(user_id)
-        if not plan.is_premium:
+        if not plan.is_premium_at(self._now()):
             plan.used += 1
         plan.total_analyses += 1
         plan.updated_at = self._now()
@@ -183,6 +195,55 @@ class SubscriptionStore:
         self._save(plan)
         logger.info("Промокод %s активирован пользователем %s", normalized, user_id)
         return True, message, plan.snapshot(free_limit=self.free_limit)
+
+
+    # -- покупка за звёзды -------------------------------------------------
+
+    def apply_purchase(self, user_id: int, months: int, *, charge_id: str,
+                       plan_code: str = "", stars: int = 0) -> tuple[bool, str, dict[str, Any]]:
+        """Зачисляет оплаченный срок. Повторный charge_id игнорируется.
+
+        Telegram может доставить `successful_payment` дважды (редирект,
+        повторная попытка воркера), а реестр звёзд читается при каждом
+        рестарте — поэтому дедупликация обязательна, иначе каждый рестарт
+        продлевал бы подписку заново.
+        """
+
+        plan = self.get(user_id)
+        if charge_id and charge_id in plan.charges:
+            return False, "Этот платёж уже учтён.", plan.snapshot(free_limit=self.free_limit)
+
+        now = self._now()
+        # Платный срок не отменяет пожизненный премиум из промокода.
+        if not plan.premium_forever:
+            base = plan.premium_until if plan.premium_until and plan.premium_until > now else now
+            plan.premium_until = base + months * 30 * 86400
+            plan.plan = "premium"
+
+        if charge_id:
+            plan.charges.append(charge_id)
+            # Не даём списку расти бесконечно у одного пользователя.
+            if len(plan.charges) > 40:
+                plan.charges = plan.charges[-40:]
+
+        plan.stars_paid += max(0, stars)
+        if plan_code:
+            plan.last_purchase = plan_code
+        plan.updated_at = now
+        self._save(plan)
+        logger.info(
+            "Оплата %s ★: пользователь %s, план %s, до %s",
+            stars, user_id, plan_code, plan.premium_until,
+        )
+        until = _format_date(plan.premium_until) if not plan.premium_forever else "навсегда"
+        return True, f"Подписка оплачена. Премиум до {until}.", plan.snapshot(
+            free_limit=self.free_limit, now=now
+        )
+
+    def has_charge(self, user_id: int, charge_id: str) -> bool:
+        if not charge_id:
+            return False
+        return charge_id in self.get(user_id).charges
 
     # -- служебное ---------------------------------------------------------
 
