@@ -1,0 +1,29 @@
+name: Smoke live API
+
+# Ручной прогон живой проверки прода. Секреты GitHub не видны из песочницы
+# разработки, поэтому запускать отсюда: Actions → Smoke live API → Run workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Канал для проверки (@username или ссылка)"
+        required: false
+        default: "@durov"
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Установить зависимости скрипта
+        run: pip install python-dotenv==1.2.4
+      - name: Живая проверка
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+        run: python scripts/smoke_live.py "${{ inputs.target }}"
