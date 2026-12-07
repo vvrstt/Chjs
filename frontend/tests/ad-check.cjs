@@ -67,50 +67,50 @@ whenReady(win, () => {
   doc.getElementById("searchForm").dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }));
 
   setTimeout(() => {
-    check("карточка рекламы показана", !doc.getElementById("adCard").hidden);
+    check("карточка рекламы показана", !doc.getElementById("potCard").hidden);
     check("тематика видна", doc.getElementById("themeLabel").textContent === "Крипта / трейдинг");
     check("уверенность показана", /82%/.test(doc.getElementById("themeMeta").textContent));
     check("бейдж тематики", doc.getElementById("themeBadge").textContent === "Крипта");
-    check("дисклеймер про уникальных людей", /уникальные люди/.test(doc.getElementById("adDisclaimer").textContent));
+    check("дисклеймер про уникальных людей", /уникальные люди/.test(doc.getElementById("potDisclaimer").textContent));
 
-    const labels = [...doc.querySelectorAll(".ad__metric-label")].map((n) => n.textContent);
+    const labels = [...doc.querySelectorAll(".potential__metric-label")].map((n) => n.textContent);
     check("показан ожидаемый охват", labels.includes("Ожидаемый охват"));
     check("показан ориентир цены", labels.includes("Ориентир цены"));
     check("показан CPM ниши", labels.includes("CPM ниши"));
     check("показан рекламный рейтинг", labels.includes("Рекламный рейтинг"));
 
-    const ratingText = [...doc.querySelectorAll(".ad__metric")].find((n) => n.textContent.indexOf("Рекламный рейтинг") >= 0);
+    const ratingText = [...doc.querySelectorAll(".potential__metric")].find((n) => n.textContent.indexOf("Рекламный рейтинг") >= 0);
     check("рейтинг 75/100 (100-25)", Boolean(ratingText) && /75\/100/.test(ratingText.textContent));
 
     // Вердикт: вводим цену выше рынка
-    const price = doc.getElementById("adPrice");
+    const price = doc.getElementById("potPrice");
     price.value = "30000";
     price.dispatchEvent(new win.Event("input", { bubbles: true }));
-    check("вердикт появился", !doc.getElementById("adVerdict").hidden);
-    check("дорого распознано", /Дороже рынка/.test(doc.getElementById("adVerdict").textContent));
-    check("переходы посчитаны", /переходов ≈/.test(doc.getElementById("adVerdict").textContent));
+    check("вердикт появился", !doc.getElementById("potVerdict").hidden);
+    check("дорого распознано", /Дороже рынка/.test(doc.getElementById("potVerdict").textContent));
+    check("переходы посчитаны", /переходов ≈/.test(doc.getElementById("potVerdict").textContent));
 
     // Дешёвая цена
     price.value = "5000";
     price.dispatchEvent(new win.Event("input", { bubbles: true }));
-    check("дешевле рынка распознано", /Дешевле рынка/.test(doc.getElementById("adVerdict").textContent));
+    check("дешевле рынка распознано", /Дешевле рынка/.test(doc.getElementById("potVerdict").textContent));
 
     // Цена в рынке
     price.value = "19600";
     price.dispatchEvent(new win.Event("input", { bubbles: true }));
-    check("цена в рынке", /в рынке/i.test(doc.getElementById("adVerdict").textContent));
+    check("цена в рынке", /в рынке/i.test(doc.getElementById("potVerdict").textContent));
 
     // Смена валюты
     doc.querySelector('[data-cur="USD"]').dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
     check("доллар активен", doc.querySelector('[data-cur="USD"]').classList.contains("is-active"));
-    const usdText = [...doc.querySelectorAll(".ad__metric-value")].map((n) => n.textContent).join(" ");
+    const usdText = [...doc.querySelectorAll(".potential__metric-value")].map((n) => n.textContent).join(" ");
     check("цена пересчитана в доллары", /\$/.test(usdText));
 
     // Смена CTR
-    const before = doc.getElementById("adVerdict").textContent;
+    const before = doc.getElementById("potVerdict").textContent;
     doc.querySelector('[data-ctr="3"]').dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
     check("CTR 3% активен", doc.querySelector('[data-ctr="3"]').classList.contains("is-active"));
-    check("прогноз переходов изменился", doc.getElementById("adVerdict").textContent !== before);
+    check("прогноз переходов изменился", doc.getElementById("potVerdict").textContent !== before);
 
     // Чат: реклама не показывается
     const chatPayload = { ...payload, ad: null, theme: null, entity: { ...payload.entity, type: "supergroup", type_label: "Супергруппа" },
@@ -120,7 +120,7 @@ whenReady(win, () => {
       win2.document.getElementById("targetInput").value = "@chat";
       win2.document.getElementById("searchForm").dispatchEvent(new win2.Event("submit", { bubbles: true, cancelable: true }));
       setTimeout(() => {
-        check("чат: карточка рекламы скрыта", win2.document.getElementById("adCard").hidden);
+        check("чат: карточка рекламы скрыта", win2.document.getElementById("potCard").hidden);
         console.log(failed === 0 ? "\nВсе проверки пройдены" : `\nПровалено проверок: ${failed}`);
         process.exit(failed === 0 ? 0 : 1);
       }, 150);

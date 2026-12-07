@@ -44,17 +44,17 @@
     riskScore: $("riskScore"),
     riskSummary: $("riskSummary"),
     signalsList: $("signalsList"),
-    adCard: $("adCard"),
+    potCard: $("potCard"),
     themeBadge: $("themeBadge"),
     themeRow: $("themeRow"),
     themeLabel: $("themeLabel"),
     themeMeta: $("themeMeta"),
-    adGrid: $("adGrid"),
-    adPrice: $("adPrice"),
-    adCurrency: $("adCurrency"),
-    adCtr: $("adCtr"),
-    adVerdict: $("adVerdict"),
-    adDisclaimer: $("adDisclaimer"),
+    potGrid: $("potGrid"),
+    potPrice: $("potPrice"),
+    potCurrency: $("potCurrency"),
+    potCtr: $("potCtr"),
+    potVerdict: $("potVerdict"),
+    potDisclaimer: $("potDisclaimer"),
     periodCard: $("periodCard"),
     periodMeta: $("periodMeta"),
     periodSlices: $("periodSlices"),
@@ -134,7 +134,7 @@
   // вместе с таблицей CPM: точность здесь не критична, важен порядок.
   const FX = { RUB: 1, USD: 100, EUR: 105 };
   const CURRENCY_SYMBOL = { RUB: "₽", USD: "$", EUR: "€" };
-  const ADS_KEY = "chjs_ad_prefs_v1";
+  const POTENTIAL_KEY = "chjs_potential_prefs_v1";
 
   const TABS = ["home", "compare", "catalog", "profile"];
   const TAB_TITLES = {
@@ -602,7 +602,7 @@
 
     renderHero(data);
     renderRisk(data.risk);
-    renderAd(data);
+    renderPotential(data);
     renderPeriod(data);
     renderStats(data);
     renderAudience(data.chat_quality);
@@ -749,7 +749,7 @@
 
   function loadAdPrefs() {
     try {
-      const raw = JSON.parse(window.localStorage.getItem(ADS_KEY) || "{}");
+      const raw = JSON.parse(window.localStorage.getItem(POTENTIAL_KEY) || "{}");
       if (raw.currency && FX[raw.currency]) state.currency = raw.currency;
       if (typeof raw.ctr === "number" && raw.ctr > 0) state.ctr = raw.ctr;
     } catch (_) {
@@ -760,7 +760,7 @@
   function saveAdPrefs() {
     try {
       window.localStorage.setItem(
-        ADS_KEY,
+        POTENTIAL_KEY,
         JSON.stringify({ currency: state.currency, ctr: state.ctr })
       );
     } catch (_) {
@@ -775,17 +775,17 @@
     return num(rounded) + " " + symbol;
   }
 
-  function renderAd(data) {
-    if (!el.adCard) return;
+  function renderPotential(data) {
+    if (!el.potCard) return;
     const theme = data.theme;
     const ad = data.ad;
     const caps = capabilitiesOf(data);
 
     if (!theme && !ad) {
-      el.adCard.hidden = true;
+      el.potCard.hidden = true;
       return;
     }
-    el.adCard.hidden = false;
+    el.potCard.hidden = false;
 
     // Тематика
     if (theme && theme.label) {
@@ -828,10 +828,10 @@
         grid.push(adMetric("Рекламный рейтинг", rating + "/100", "риск и качество", rating >= 70 ? "ok" : rating >= 40 ? "warn" : "bad"));
       }
     }
-    el.adGrid.replaceChildren(...grid);
+    el.potGrid.replaceChildren(...grid);
 
-    el.adDisclaimer.hidden = false;
-    el.adDisclaimer.textContent = ad
+    el.potDisclaimer.hidden = false;
+    el.potDisclaimer.textContent = ad
       ? ad.disclaimer
       : "Данных для оценки цены нет: нужны зрелые посты с просмотрами.";
 
@@ -858,19 +858,19 @@
   }
 
   function adMetric(label, value, sub, tone) {
-    const node = elNew("div", "ad__metric");
-    node.append(elNew("span", "ad__metric-label", label));
-    node.append(elNew("span", "ad__metric-value" + (tone ? " ad__metric-value--" + tone : ""), value));
-    if (sub) node.append(elNew("span", "ad__metric-sub", sub));
+    const node = elNew("div", "potential__metric");
+    node.append(elNew("span", "potential__metric-label", label));
+    node.append(elNew("span", "potential__metric-value" + (tone ? " ad__metric-value--" + tone : ""), value));
+    if (sub) node.append(elNew("span", "potential__metric-sub", sub));
     return node;
   }
 
   function updateAdVerdict(data) {
-    if (!el.adVerdict) return;
+    if (!el.potVerdict) return;
     const ad = data && data.ad;
-    const priceInput = el.adPrice ? Number(el.adPrice.value) : 0;
+    const priceInput = el.potPrice ? Number(el.potPrice.value) : 0;
     if (!ad || !priceInput || priceInput <= 0) {
-      el.adVerdict.hidden = true;
+      el.potVerdict.hidden = true;
       return;
     }
     const rub = priceInput * FX[state.currency];
@@ -909,43 +909,43 @@
     bits.push("переходов ≈ " + num(clicks) + " при CTR " + String(state.ctr).replace(".", ",") + "%");
     if (cpc) bits.push("цена перехода ≈ " + money(Math.round(cpc)));
 
-    el.adVerdict.hidden = false;
-    el.adVerdict.className = "ad__verdict ad__verdict--" + tone;
-    el.adVerdict.replaceChildren(
-      elNew("strong", "ad__verdict-title", title),
-      elNew("p", "ad__verdict-text", detail),
-      elNew("p", "ad__verdict-meta", bits.join(" · "))
+    el.potVerdict.hidden = false;
+    el.potVerdict.className = "potential__verdict ad__verdict--" + tone;
+    el.potVerdict.replaceChildren(
+      elNew("strong", "potential__verdict-title", title),
+      elNew("p", "potential__verdict-text", detail),
+      elNew("p", "potential__verdict-meta", bits.join(" · "))
     );
   }
 
-  function bindAd() {
-    if (!el.adCard) return;
+  function bindPotential() {
+    if (!el.potCard) return;
     loadAdPrefs();
 
-    if (el.adPrice) {
-      el.adPrice.addEventListener("input", () => updateAdVerdict(state.current));
+    if (el.potPrice) {
+      el.potPrice.addEventListener("input", () => updateAdVerdict(state.current));
     }
 
-    if (el.adCurrency) {
-      el.adCurrency.addEventListener("click", (event) => {
+    if (el.potCurrency) {
+      el.potCurrency.addEventListener("click", (event) => {
         const button = event.target.closest("[data-cur]");
         if (!button) return;
         state.currency = button.dataset.cur;
-        el.adCurrency.querySelectorAll("[data-cur]").forEach((node) => {
+        el.potCurrency.querySelectorAll("[data-cur]").forEach((node) => {
           node.classList.toggle("is-active", node.dataset.cur === state.currency);
         });
         saveAdPrefs();
-        renderAd(state.current || {});
+        renderPotential(state.current || {});
         haptic("light");
       });
     }
 
-    if (el.adCtr) {
-      el.adCtr.addEventListener("click", (event) => {
+    if (el.potCtr) {
+      el.potCtr.addEventListener("click", (event) => {
         const button = event.target.closest("[data-ctr]");
         if (!button) return;
         state.ctr = Number(button.dataset.ctr);
-        el.adCtr.querySelectorAll("[data-ctr]").forEach((node) => {
+        el.potCtr.querySelectorAll("[data-ctr]").forEach((node) => {
           node.classList.toggle("is-active", Number(node.dataset.ctr) === state.ctr);
         });
         saveAdPrefs();
@@ -956,13 +956,13 @@
   }
 
   function syncAdControls() {
-    if (el.adCurrency) {
-      el.adCurrency.querySelectorAll("[data-cur]").forEach((node) => {
+    if (el.potCurrency) {
+      el.potCurrency.querySelectorAll("[data-cur]").forEach((node) => {
         node.classList.toggle("is-active", node.dataset.cur === state.currency);
       });
     }
-    if (el.adCtr) {
-      el.adCtr.querySelectorAll("[data-ctr]").forEach((node) => {
+    if (el.potCtr) {
+      el.potCtr.querySelectorAll("[data-ctr]").forEach((node) => {
         node.classList.toggle("is-active", Number(node.dataset.ctr) === state.ctr);
       });
     }
@@ -1994,7 +1994,7 @@
     bindTabNavigation();
     bindHistory();
     bindCompare();
-    bindAd();
+    bindPotential();
     syncAdControls();
     updateProfile();
     renderHistory();

@@ -40,5 +40,16 @@ for (const id of ["errorBox", "loading", "result", "audienceCard", "botCard", "n
   check(`#${id} скрыт при загрузке`, Boolean(node) && node.hasAttribute("hidden"));
 }
 
+// 4. Блоки с рекламным калькулятором не должны называться ad*.
+//    Фильтры (uBlock, AdGuard) вырезают элементы с классом ad/adbanner и т.п.,
+//    из-за чего карточка «Рекламный потенциал» пропадала у части пользователей.
+const adClasses = [...doc.querySelectorAll("[class]")].filter((node) =>
+  [...node.classList].some((cls) => /^ad([-_]|$)|^ads?[-_]?(banner|box|slot|unit)/i.test(cls))
+);
+check("нет классов, похожих на рекламные", adClasses.length === 0);
+const adIds = [...doc.querySelectorAll("[id]")].filter((node) => /^ad([-_]|$)|^ads?[-_]?(banner|box|slot|unit)/i.test(node.id));
+check("нет id, начинающихся с ad", adIds.length === 0);
+check("в CSS нет селекторов .ad__", !/\.ad__/.test(css));
+
 console.log(failed === 0 ? "\nВсе проверки пройдены" : `\nПровалено проверок: ${failed}`);
 process.exit(failed === 0 ? 0 : 1);

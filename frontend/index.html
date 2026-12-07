@@ -187,44 +187,44 @@
           </article>
 
           <!-- Тематика и рекламная оценка -->
-          <section class="card ad" id="adCard" hidden>
+          <section class="card potential" id="potCard" hidden>
             <div class="card__head">
               <h3>Рекламный потенциал</h3>
               <span class="badge badge--accent" id="themeBadge" hidden>—</span>
             </div>
 
-            <div class="ad__theme" id="themeRow" hidden>
-              <span class="ad__theme-label" id="themeLabel">—</span>
-              <span class="ad__theme-meta" id="themeMeta"></span>
+            <div class="potential__theme" id="themeRow" hidden>
+              <span class="potential__theme-label" id="themeLabel">—</span>
+              <span class="potential__theme-meta" id="themeMeta"></span>
             </div>
 
-            <div class="ad__grid" id="adGrid"></div>
+            <div class="potential__grid" id="potGrid"></div>
 
-            <div class="ad__calc">
-              <label class="ad__field">
-                <span class="ad__field-label">Цена поста</span>
-                <span class="ad__field-row">
-                  <input id="adPrice" class="ad__input" type="number" inputmode="numeric" min="0" step="100" placeholder="0" />
-                  <span class="ad__cur" id="adCurrency" role="group" aria-label="Валюта">
-                    <button type="button" class="ad__cur-btn is-active" data-cur="RUB">₽</button>
-                    <button type="button" class="ad__cur-btn" data-cur="USD">$</button>
-                    <button type="button" class="ad__cur-btn" data-cur="EUR">€</button>
+            <div class="potential__calc">
+              <label class="potential__field">
+                <span class="potential__field-label">Цена поста</span>
+                <span class="potential__field-row">
+                  <input id="potPrice" class="potential__input" type="number" inputmode="numeric" min="0" step="100" placeholder="0" />
+                  <span class="potential__cur" id="potCurrency" role="group" aria-label="Валюта">
+                    <button type="button" class="potential__cur-btn is-active" data-cur="RUB">₽</button>
+                    <button type="button" class="potential__cur-btn" data-cur="USD">$</button>
+                    <button type="button" class="potential__cur-btn" data-cur="EUR">€</button>
                   </span>
                 </span>
               </label>
 
-              <div class="ad__field">
-                <span class="ad__field-label">CTR для прогноза переходов</span>
-                <div class="ad__ctr" id="adCtr" role="group" aria-label="CTR">
-                  <button type="button" class="ad__ctr-btn" data-ctr="0.5">0,5%<small>новостники</small></button>
-                  <button type="button" class="ad__ctr-btn is-active" data-ctr="1.5">1,5%<small>тематика</small></button>
-                  <button type="button" class="ad__ctr-btn" data-ctr="3">3%<small>лояльная</small></button>
+              <div class="potential__field">
+                <span class="potential__field-label">CTR для прогноза переходов</span>
+                <div class="potential__ctr" id="potCtr" role="group" aria-label="CTR">
+                  <button type="button" class="potential__ctr-btn" data-ctr="0.5">0,5%<small>новостники</small></button>
+                  <button type="button" class="potential__ctr-btn is-active" data-ctr="1.5">1,5%<small>тематика</small></button>
+                  <button type="button" class="potential__ctr-btn" data-ctr="3">3%<small>лояльная</small></button>
                 </div>
               </div>
             </div>
 
-            <div class="ad__verdict" id="adVerdict" hidden></div>
-            <p class="ad__disclaimer" id="adDisclaimer" hidden></p>
+            <div class="potential__verdict" id="potVerdict" hidden></div>
+            <p class="potential__disclaimer" id="potDisclaimer" hidden></p>
           </section>
 
           <!-- Период: срезы по 30 дней -->
