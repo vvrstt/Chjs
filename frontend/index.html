@@ -32,17 +32,219 @@
       </div>
     </header>
 
+    <!-- Вкладки сверху: дублируют нижнее меню, чтобы работало и на десктопе -->
+    <nav class="tabs" id="tabs" aria-label="Разделы">
+      <button type="button" class="tab is-active" data-tab="home" aria-current="page">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5.5h4V20"/></svg>
+        <span>Главная</span>
+      </button>
+      <button type="button" class="tab" data-tab="compare">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/></svg>
+        <span>Сравнение</span>
+      </button>
+      <button type="button" class="tab" data-tab="catalog">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="7" rx="2"/><rect x="14" y="4" width="7" height="7" rx="2"/><rect x="3" y="15" width="7" height="7" rx="2"/><rect x="14" y="15" width="7" height="7" rx="2"/></svg>
+        <span>Каталог</span>
+      </button>
+      <button type="button" class="tab" data-tab="profile">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 21c.8-4 3.9-6.5 7.5-6.5s6.7 2.5 7.5 6.5"/></svg>
+        <span>Профиль</span>
+      </button>
+    </nav>
+
     <main class="content">
-      <section class="search-card" aria-label="Проверка ссылки">
-        <label class="search-card__label" for="targetInput">Ссылка на канал, чат или бота</label>
-        <form class="search" id="searchForm" autocomplete="off" novalidate>
+      <!-- ------------------------------- ГЛАВНАЯ ------------------------------- -->
+      <section class="tab-view" id="viewHome">
+        <section class="search-card" aria-label="Проверка ссылки">
+          <label class="search-card__label" for="targetInput">Ссылка на канал, чат или бота</label>
+          <form class="search" id="searchForm" autocomplete="off" novalidate>
+            <div class="search__field">
+              <svg class="search__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7"/>
+                <path d="m20 20-3.2-3.2"/>
+              </svg>
+              <input
+                id="targetInput"
+                class="search__input"
+                type="text"
+                inputmode="url"
+                placeholder="@username или t.me/..."
+                spellcheck="false"
+                autocapitalize="off"
+                autocorrect="off"
+                maxlength="512"
+                aria-describedby="inputHint"
+              />
+              <button type="button" class="search__clear" id="clearBtn" aria-label="Очистить" hidden>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+              </button>
+            </div>
+            <button type="submit" class="btn btn--primary" id="analyzeBtn">
+              <span class="btn__label">Проверить</span>
+              <span class="btn__spinner" aria-hidden="true"></span>
+            </button>
+          </form>
+          <p class="search-card__hint" id="inputHint">
+            Поддерживаются <code>@durov</code>, <code>https://t.me/telegram</code> и <code>t.me/+invite</code>
+          </p>
+          <div class="chips" id="chips" aria-label="Примеры">
+            <button type="button" class="chip" data-target="@durov">@durov</button>
+            <button type="button" class="chip" data-target="@telegram">@telegram</button>
+            <button type="button" class="chip" data-target="@BotFather">@BotFather</button>
+          </div>
+        </section>
+
+        <div class="notice notice--error" id="errorBox" role="alert" hidden>
+          <div class="notice__icon" aria-hidden="true">!</div>
+          <div class="notice__body">
+            <strong class="notice__title" id="errorTitle">Ошибка</strong>
+            <p class="notice__text" id="errorText"></p>
+          </div>
+          <button type="button" class="notice__close" id="errorClose" aria-label="Закрыть">&times;</button>
+        </div>
+
+        <section class="loading" id="loading" aria-live="polite" hidden>
+          <div class="loading__spinner" aria-hidden="true"></div>
+          <p class="loading__title" id="loadingTitle">Собираем данные из Telegram…</p>
+          <p class="loading__text">Проверяем посты, реакции и аудиторию. Обычно 3–10 секунд.</p>
+        </section>
+
+        <section class="history" id="historyBlock" hidden>
+          <div class="section-head">
+            <h3>История проверок</h3>
+            <button type="button" class="link-btn" id="historyClear">Очистить</button>
+          </div>
+          <ul class="history__list" id="historyList"></ul>
+          <p class="history__empty" id="historyEmpty" hidden>Пока пусто — проверьте первый канал, и он появится здесь.</p>
+        </section>
+
+        <section class="empty" id="emptyState">
+          <div class="empty__art" aria-hidden="true">
+            <div class="empty__ring"></div>
+            <div class="empty__score">?</div>
+          </div>
+          <h2>Проверьте канал перед рекламой</h2>
+          <p>Chjs оценит охваты, вовлечённость и качество аудитории, а затем покажет риск накрутки по шкале от 0 до 100.</p>
+          <ul class="empty__list">
+            <li><span aria-hidden="true">📈</span> Средние просмотры, ER и частота постинга</li>
+            <li><span aria-hidden="true">🧠</span> Аномалии в статистике постов</li>
+            <li><span aria-hidden="true">👥</span> Качество аудитории чатов</li>
+          </ul>
+        </section>
+
+        <section class="result" id="result" aria-live="polite" hidden>
+          <!-- Карточка ресурса -->
+          <article class="card hero" id="heroCard">
+            <div class="hero__top">
+              <div class="avatar" id="heroAvatar" aria-hidden="true">?</div>
+              <div class="hero__head">
+                <div class="hero__badges" id="heroBadges"></div>
+                <h2 class="hero__title" id="heroTitle">—</h2>
+                <a class="hero__link" id="heroLink" target="_blank" rel="noopener" hidden>@username</a>
+              </div>
+            </div>
+            <p class="hero__description" id="heroDescription" hidden></p>
+            <div class="hero__meta" id="heroMeta"></div>
+            <div class="hero__actions">
+              <button type="button" class="btn btn--ghost" id="shareBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7"/><path d="M16 6l-4-4-4 4"/><path d="M12 2v14"/></svg>
+                <span>Скопировать отчёт</span>
+              </button>
+              <button type="button" class="btn btn--ghost" id="retryBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3.2-6.9"/><path d="M21 3v6h-6"/></svg>
+                <span>Обновить</span>
+              </button>
+            </div>
+          </article>
+
+          <!-- Риск накрутки -->
+          <article class="card risk" id="riskCard">
+            <div class="card__head">
+              <h3>Риск накрутки</h3>
+              <span class="badge" id="riskBadge">—</span>
+            </div>
+            <div class="risk__body">
+              <div class="gauge" id="riskGauge">
+                <svg viewBox="0 0 120 120" class="gauge__svg" aria-hidden="true">
+                  <circle class="gauge__track" cx="60" cy="60" r="52"></circle>
+                  <circle class="gauge__value" id="gaugeValue" cx="60" cy="60" r="52"></circle>
+                </svg>
+                <div class="gauge__center">
+                  <span class="gauge__score" id="riskScore">0</span>
+                  <span class="gauge__max">/ 100</span>
+                </div>
+              </div>
+              <div class="risk__summary">
+                <p id="riskSummary">—</p>
+                <div class="risk__scale" aria-hidden="true">
+                  <span class="risk__scale-item risk__scale-item--low">0–29</span>
+                  <span class="risk__scale-item risk__scale-item--medium">30–59</span>
+                  <span class="risk__scale-item risk__scale-item--high">60–100</span>
+                </div>
+              </div>
+            </div>
+            <div class="signals" id="signalsList"></div>
+          </article>
+
+          <!-- Метрики -->
+          <section class="metrics-section" id="metricsSection" hidden>
+            <div class="section-head">
+              <h3>Ключевые метрики</h3>
+              <span class="section-head__meta" id="metricsMeta"></span>
+            </div>
+            <div class="metrics" id="metricsGrid"></div>
+            <div class="card chart" id="chartCard" hidden>
+              <div class="card__head">
+                <h3>Просмотры по постам</h3>
+                <span class="section-head__meta">от старых к новым</span>
+              </div>
+              <div class="chart__wrap" id="viewsChart"></div>
+            </div>
+          </section>
+
+          <!-- Качество аудитории -->
+          <section class="card audience" id="audienceCard" hidden>
+            <div class="card__head">
+              <h3>Качество аудитории</h3>
+              <span class="section-head__meta" id="audienceMeta"></span>
+            </div>
+            <div class="bars" id="audienceBars"></div>
+          </section>
+
+          <!-- Данные бота -->
+          <section class="card bot-card" id="botCard" hidden>
+            <div class="card__head">
+              <h3>Данные бота</h3>
+            </div>
+            <p class="bot-card__description" id="botDescription"></p>
+            <ul class="commands" id="botCommands"></ul>
+          </section>
+
+          <!-- Заметки -->
+          <section class="card notes" id="notesCard" hidden>
+            <div class="card__head">
+              <h3>Что учесть</h3>
+            </div>
+            <ul class="notes__list" id="notesList"></ul>
+            <p class="footer-meta" id="footerMeta"></p>
+          </section>
+        </section>
+      </section>
+
+      <!-- ------------------------------ СРАВНЕНИЕ ------------------------------ -->
+      <section class="tab-view" id="viewCompare" hidden>
+        <div class="tab-head">
+          <h2>Сравнение каналов</h2>
+          <p>Добавьте до трёх каналов и держите их под рукой. Полная таблица метрик появится в одном из следующих обновлений.</p>
+        </div>
+
+        <form class="search" id="compareForm" autocomplete="off" novalidate>
           <div class="search__field">
             <svg class="search__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-              <circle cx="11" cy="11" r="7"/>
-              <path d="m20 20-3.2-3.2"/>
+              <circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/>
             </svg>
             <input
-              id="targetInput"
+              id="compareInput"
               class="search__input"
               type="text"
               inputmode="url"
@@ -51,152 +253,68 @@
               autocapitalize="off"
               autocorrect="off"
               maxlength="512"
-              aria-describedby="inputHint"
             />
-            <button type="button" class="search__clear" id="clearBtn" aria-label="Очистить" hidden>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
-            </button>
           </div>
-          <button type="submit" class="btn btn--primary" id="analyzeBtn">
-            <span class="btn__label">Проверить</span>
+          <button type="submit" class="btn btn--primary" id="compareAddBtn">
+            <span class="btn__label">Добавить</span>
             <span class="btn__spinner" aria-hidden="true"></span>
           </button>
         </form>
-        <p class="search-card__hint" id="inputHint">
-          Поддерживаются <code>@durov</code>, <code>https://t.me/telegram</code> и <code>t.me/+invite</code>
-        </p>
-        <div class="chips" id="chips" aria-label="Примеры">
-          <button type="button" class="chip" data-target="@durov">@durov</button>
-          <button type="button" class="chip" data-target="@telegram">@telegram</button>
-          <button type="button" class="chip" data-target="@BotFather">@BotFather</button>
+
+        <div class="notice notice--error" id="compareError" role="alert" hidden>
+          <div class="notice__icon" aria-hidden="true">!</div>
+          <div class="notice__body">
+            <strong class="notice__title" id="compareErrorTitle">Ошибка</strong>
+            <p class="notice__text" id="compareErrorText"></p>
+          </div>
+          <button type="button" class="notice__close" id="compareErrorClose" aria-label="Закрыть">&times;</button>
+        </div>
+
+        <ul class="compare__list" id="compareList"></ul>
+        <p class="compare__hint" id="compareHint">Пока пусто. Добавьте канал — он появится в списке.</p>
+      </section>
+
+      <!-- ------------------------------- КАТАЛОГ ------------------------------- -->
+      <section class="tab-view" id="viewCatalog" hidden>
+        <div class="soon">
+          <div class="soon__art" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="7" height="7" rx="2"/><rect x="14" y="4" width="7" height="7" rx="2"/>
+              <rect x="3" y="15" width="7" height="7" rx="2"/><rect x="14" y="15" width="7" height="7" rx="2"/>
+            </svg>
+          </div>
+          <span class="badge badge--accent">Скоро</span>
+          <h2>Каталог каналов</h2>
+          <p>Соберём каталог проверенных каналов и чатов с фильтрами по тематике, охвату и риску накрутки — как в каталогах бирж, только с честными метриками.</p>
+          <button type="button" class="btn btn--ghost" id="catalogBackBtn">Вернуться на главную</button>
         </div>
       </section>
 
-      <div class="notice notice--error" id="errorBox" role="alert" hidden>
-        <div class="notice__icon" aria-hidden="true">!</div>
-        <div class="notice__body">
-          <strong class="notice__title" id="errorTitle">Ошибка</strong>
-          <p class="notice__text" id="errorText"></p>
-        </div>
-        <button type="button" class="notice__close" id="errorClose" aria-label="Закрыть">&times;</button>
-      </div>
-
-      <section class="loading" id="loading" aria-live="polite" hidden>
-        <div class="loading__spinner" aria-hidden="true"></div>
-        <p class="loading__title" id="loadingTitle">Собираем данные из Telegram…</p>
-        <p class="loading__text">Проверяем посты, реакции и аудиторию. Обычно 3–10 секунд.</p>
-      </section>
-
-      <section class="empty" id="emptyState">
-        <div class="empty__art" aria-hidden="true">
-          <div class="empty__ring"></div>
-          <div class="empty__score">?</div>
-        </div>
-        <h2>Проверьте канал перед рекламой</h2>
-        <p>Chjs оценит охваты, вовлечённость и качество аудитории, а затем покажет риск накрутки по шкале от 0 до 100.</p>
-        <ul class="empty__list">
-          <li><span aria-hidden="true">📈</span> Средние просмотры, ER и частота постинга</li>
-          <li><span aria-hidden="true">🧠</span> Аномалии в статистике постов</li>
-          <li><span aria-hidden="true">👥</span> Качество аудитории чатов</li>
-        </ul>
-      </section>
-
-      <section class="result" id="result" aria-live="polite" hidden>
-        <!-- Карточка ресурса -->
-        <article class="card hero" id="heroCard">
-          <div class="hero__top">
-            <div class="avatar" id="heroAvatar" aria-hidden="true">?</div>
-            <div class="hero__head">
-              <div class="hero__badges" id="heroBadges"></div>
-              <h2 class="hero__title" id="heroTitle">—</h2>
-              <a class="hero__link" id="heroLink" target="_blank" rel="noopener" hidden>@username</a>
+      <!-- ------------------------------- ПРОФИЛЬ ------------------------------- -->
+      <section class="tab-view" id="viewProfile" hidden>
+        <article class="card profile" id="profileCard">
+          <div class="profile__top">
+            <div class="avatar avatar--lg" id="profileAvatar" aria-hidden="true">?</div>
+            <div class="profile__head">
+              <h2 id="profileName">Гость</h2>
+              <p id="profileUsername">—</p>
             </div>
           </div>
-          <p class="hero__description" id="heroDescription" hidden></p>
-          <div class="hero__meta" id="heroMeta"></div>
-          <div class="hero__actions">
-            <button type="button" class="btn btn--ghost" id="shareBtn">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7"/><path d="M16 6l-4-4-4 4"/><path d="M12 2v14"/></svg>
-              <span>Скопировать отчёт</span>
-            </button>
-            <button type="button" class="btn btn--ghost" id="retryBtn">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3.2-6.9"/><path d="M21 3v6h-6"/></svg>
-              <span>Обновить</span>
-            </button>
-          </div>
+          <div class="hero__meta" id="profileMeta"></div>
+          <p class="profile__note" id="profileNote">Откройте приложение из бота в Telegram — тогда здесь появятся ваши данные.</p>
         </article>
 
-        <!-- Риск накрутки -->
-        <article class="card risk" id="riskCard">
+        <article class="card plan">
           <div class="card__head">
-            <h3>Риск накрутки</h3>
-            <span class="badge" id="riskBadge">—</span>
+            <h3>Тариф</h3>
+            <span class="badge badge--neutral">Скоро</span>
           </div>
-          <div class="risk__body">
-            <div class="gauge" id="riskGauge">
-              <svg viewBox="0 0 120 120" class="gauge__svg" aria-hidden="true">
-                <circle class="gauge__track" cx="60" cy="60" r="52"></circle>
-                <circle class="gauge__value" id="gaugeValue" cx="60" cy="60" r="52"></circle>
-              </svg>
-              <div class="gauge__center">
-                <span class="gauge__score" id="riskScore">0</span>
-                <span class="gauge__max">/ 100</span>
-              </div>
-            </div>
-            <div class="risk__summary">
-              <p id="riskSummary">—</p>
-              <div class="risk__scale" aria-hidden="true">
-                <span class="risk__scale-item risk__scale-item--low">0–29</span>
-                <span class="risk__scale-item risk__scale-item--medium">30–59</span>
-                <span class="risk__scale-item risk__scale-item--high">60–100</span>
-              </div>
-            </div>
-          </div>
-          <div class="signals" id="signalsList"></div>
+          <p class="plan__title">Бесплатный доступ</p>
+          <p class="plan__text">Все проверки сейчас бесплатны и без ограничений по количеству. Платные тарифы с расширенными отчётами и мониторингом появятся позже.</p>
+          <button type="button" class="btn btn--ghost" id="planWaitBtn" disabled>Подписка скоро</button>
         </article>
 
-        <!-- Метрики -->
-        <section class="metrics-section" id="metricsSection" hidden>
-          <div class="section-head">
-            <h3>Ключевые метрики</h3>
-            <span class="section-head__meta" id="metricsMeta"></span>
-          </div>
-          <div class="metrics" id="metricsGrid"></div>
-          <div class="card chart" id="chartCard" hidden>
-            <div class="card__head">
-              <h3>Просмотры по постам</h3>
-              <span class="section-head__meta">от старых к новым</span>
-            </div>
-            <div class="chart__wrap" id="viewsChart"></div>
-          </div>
-        </section>
-
-        <!-- Качество аудитории -->
-        <section class="card audience" id="audienceCard" hidden>
-          <div class="card__head">
-            <h3>Качество аудитории</h3>
-            <span class="section-head__meta" id="audienceMeta"></span>
-          </div>
-          <div class="bars" id="audienceBars"></div>
-        </section>
-
-        <!-- Данные бота -->
-        <section class="card bot-card" id="botCard" hidden>
-          <div class="card__head">
-            <h3>Данные бота</h3>
-          </div>
-          <p class="bot-card__description" id="botDescription"></p>
-          <ul class="commands" id="botCommands"></ul>
-        </section>
-
-        <!-- Заметки -->
-        <section class="card notes" id="notesCard" hidden>
-          <div class="card__head">
-            <h3>Что учесть</h3>
-          </div>
-          <ul class="notes__list" id="notesList"></ul>
-          <p class="footer-meta" id="footerMeta"></p>
-        </section>
+        <p class="profile__footer" id="profileFooter">Chjs · данные профиля берутся из вашего Telegram и никуда не сохраняются на сервере.</p>
       </section>
     </main>
 
@@ -205,7 +323,28 @@
     </footer>
   </div>
 
+  <!-- Нижнее меню -->
+  <nav class="bottomnav" id="bottomnav" aria-label="Навигация">
+    <button type="button" class="bottomnav__item is-active" data-tab="home" aria-current="page">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5.5h4V20"/></svg>
+      <span>Главная</span>
+    </button>
+    <button type="button" class="bottomnav__item" data-tab="compare">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/></svg>
+      <span>Сравнение</span>
+    </button>
+    <button type="button" class="bottomnav__item" data-tab="catalog">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="7" rx="2"/><rect x="14" y="4" width="7" height="7" rx="2"/><rect x="3" y="15" width="7" height="7" rx="2"/><rect x="14" y="15" width="7" height="7" rx="2"/></svg>
+      <span>Каталог</span>
+    </button>
+    <button type="button" class="bottomnav__item" data-tab="profile">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 21c.8-4 3.9-6.5 7.5-6.5s6.7 2.5 7.5 6.5"/></svg>
+      <span>Профиль</span>
+    </button>
+  </nav>
+
   <script src="config.js"></script>
+  <script src="history.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
