@@ -1026,6 +1026,203 @@ button {
   opacity: 0.8;
 }
 
+/* ---------------- Тематика и реклама ---------------- */
+
+.ad__theme {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--tg-accent) 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tg-accent) 22%, transparent);
+}
+
+.ad__theme-label {
+  font-size: 14.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.ad__theme-meta {
+  font-size: 11.5px;
+  color: var(--tg-hint);
+}
+
+.ad__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  margin-bottom: 14px;
+}
+
+.ad__metric {
+  padding: 11px 12px;
+  border-radius: var(--radius-md);
+  background: var(--tg-bg);
+  border: 1px solid var(--tg-section-separator);
+}
+
+.ad__metric-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--tg-hint);
+  letter-spacing: 0.02em;
+  margin-bottom: 4px;
+}
+
+.ad__metric-value {
+  display: block;
+  font-size: 16px;
+  font-weight: 780;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.ad__metric-value--ok { color: var(--ok); }
+.ad__metric-value--warn { color: var(--warn); }
+.ad__metric-value--bad { color: var(--bad); }
+
+.ad__metric-sub {
+  display: block;
+  margin-top: 3px;
+  font-size: 10.5px;
+  color: var(--tg-hint);
+}
+
+.ad__calc {
+  display: grid;
+  gap: 12px;
+  padding-top: 13px;
+  border-top: 1px solid var(--tg-section-separator);
+}
+
+.ad__field-label {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--tg-hint);
+  margin-bottom: 6px;
+}
+
+.ad__field-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.ad__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--tg-section-separator);
+  background: var(--tg-bg);
+  color: var(--tg-text);
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.ad__input:focus {
+  outline: 2px solid color-mix(in srgb, var(--tg-accent) 45%, transparent);
+  outline-offset: 1px;
+}
+
+.ad__cur {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--tg-text) 6%, transparent);
+}
+
+.ad__cur-btn {
+  width: 34px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--tg-hint);
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.ad__cur-btn.is-active {
+  background: var(--tg-bg);
+  color: var(--tg-text);
+  box-shadow: var(--shadow-soft);
+}
+
+.ad__ctr {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ad__ctr-btn {
+  padding: 8px 4px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--tg-section-separator);
+  background: var(--tg-bg);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--tg-text);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.ad__ctr-btn small {
+  display: block;
+  margin-top: 1px;
+  font-size: 9.5px;
+  font-weight: 500;
+  color: var(--tg-hint);
+}
+
+.ad__ctr-btn.is-active {
+  border-color: color-mix(in srgb, var(--tg-accent) 55%, transparent);
+  background: color-mix(in srgb, var(--tg-accent) 12%, transparent);
+  color: var(--tg-accent);
+}
+
+.ad__verdict {
+  margin-top: 13px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--tg-section-separator);
+  background: var(--tg-bg);
+}
+
+.ad__verdict--ok { border-color: color-mix(in srgb, var(--ok) 45%, transparent); background: var(--ok-bg); }
+.ad__verdict--warn { border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: var(--warn-bg); }
+.ad__verdict--bad { border-color: color-mix(in srgb, var(--bad) 45%, transparent); background: var(--bad-bg); }
+
+.ad__verdict-title {
+  display: block;
+  font-size: 14px;
+  letter-spacing: -0.01em;
+}
+
+.ad__verdict-text {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--tg-text);
+  opacity: 0.85;
+}
+
+.ad__verdict-meta {
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  color: var(--tg-hint);
+}
+
+.ad__disclaimer {
+  margin: 11px 0 0;
+  font-size: 11px;
+  color: var(--tg-hint);
+  opacity: 0.85;
+}
+
 /* ---------------- Период: срезы ---------------- */
 
 .period__slices {
@@ -1749,4 +1946,15 @@ button {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+.compare__theme {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--tg-accent);
+  background: color-mix(in srgb, var(--tg-accent) 12%, transparent);
 }

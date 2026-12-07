@@ -324,6 +324,8 @@ WEBAPP_URL = https://<username>.github.io/<repo>
 | `LOG_LEVEL` | `INFO` | нет |
 | `SERVE_FRONTEND` | `false` | нет |
 
+Про тематику и CPM: см. [THEMES-RU.md](THEMES-RU.md).
+
 Про окно анализа: `WINDOW_DAYS=90` — смотрим посты за последние 90 дней
 (а если их меньше 10 — автоматически расширяем до 180). `POSTS_LIMIT=300` —
 страховка от FloodWait на очень частых каналах: если в окне больше 300 постов,
