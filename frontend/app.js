@@ -24,6 +24,7 @@
     errorClose: $("errorClose"),
     loading: $("loading"),
     loadingTitle: $("loadingTitle"),
+    loadingText: $("loadingText"),
     empty: $("emptyState"),
     result: $("result"),
     statusPill: $("statusPill"),
@@ -94,6 +95,8 @@
     compareAddBtn: $("compareAddBtn"),
     compareList: $("compareList"),
     compareHint: $("compareHint"),
+    compareTableWrap: $("compareTableWrap"),
+    compareTable: $("compareTable"),
     compareError: $("compareError"),
     compareErrorTitle: $("compareErrorTitle"),
     compareErrorText: $("compareErrorText"),
@@ -341,28 +344,52 @@
       headers["X-Telegram-Init-Data"] = tg.initData;
     }
 
-    let response;
+    let response = null;
+    let networkError = null;
     try {
       // window.fetch — чтобы тесты (jsdom) могли подменить сеть; в браузере это тот же fetch.
-      response = await window.fetch(state.apiBase + "/api/analyze", {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          url: target,
-          init_data: tg && tg.initData ? tg.initData : null
-        }),
-        signal: controller.signal
-      });
-    } catch (err) {
-      if (err.name === "AbortError") {
+      // Бесплатный Render засыпает после 15 минут простоя: первый запрос может
+      // упасть по сети или отдать 502/503/504, пока контейнер поднимается.
+      // Делаем до трёх попыток с паузой тем длиннее, чем дольше спит сервис.
+      const delays = [0, 4000, 9000];
+      for (let attempt = 0; attempt < delays.length; attempt += 1) {
+        if (delays[attempt]) {
+          setLoadingMessage("Поднимаем сервер после простоя…", attempt + 1);
+          await sleep(delays[attempt]);
+        }
+        try {
+          response = await window.fetch(state.apiBase + "/api/analyze", {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              url: target,
+              init_data: tg && tg.initData ? tg.initData : null
+            }),
+            signal: controller.signal
+          });
+          networkError = null;
+        } catch (err) {
+          networkError = err;
+          if (err.name === "AbortError") break;
+          continue;
+        }
+        // Холодный старт Render отдаёт 502/503/504 — повторяем.
+        if (response.status !== 502 && response.status !== 503 && response.status !== 504) break;
+        if (attempt === delays.length - 1) break;
+      }
+    } finally {
+      clearTimeout(timeout);
+    }
+
+    if (!response) {
+      if (networkError && networkError.name === "AbortError") {
         throw new ApiError("Тайм-аут", "Сервер не ответил за 70 секунд. Попробуйте ещё раз.");
       }
       throw new ApiError(
         "Нет связи с сервером",
-        "Проверьте интернет. На бесплатном Render контейнер просыпается до 50 секунд после простоя."
+        "Проверили несколько раз: сервер не отвечает. Бесплатный Render просыпается до 50 секунд — " +
+          "подождите минуту и нажмите «Проверить» ещё раз."
       );
-    } finally {
-      clearTimeout(timeout);
     }
 
     let payload = null;
@@ -381,6 +408,22 @@
       );
     }
     return payload.data;
+  }
+
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  function setLoadingMessage(text, attempt) {
+    if (!el.loadingTitle) return;
+    // Останавливаем автопрокрутку шагов, чтобы текст про холодный старт не перебивался.
+    clearInterval(state.loadingTimer);
+    el.loadingTitle.textContent = text || "";
+    if (el.loadingText) {
+      el.loadingText.textContent =
+        "Бесплатный сервер засыпает после простоя — первая проверка может занять до минуты." +
+        (attempt ? " Попытка " + attempt + " из 3." : "");
+    }
   }
 
   class ApiError extends Error {
@@ -455,6 +498,9 @@
       show(el.loading);
       let step = 0;
       el.loadingTitle.textContent = LOADING_STEPS[0];
+      if (el.loadingText) {
+        el.loadingText.textContent = "Проверяем посты, реакции и аудиторию. Обычно 3–10 секунд.";
+      }
       state.loadingTimer = setInterval(() => {
         step = (step + 1) % LOADING_STEPS.length;
         el.loadingTitle.textContent = LOADING_STEPS[step];
@@ -1509,8 +1555,71 @@
       risk_score: base.risk_score,
       theme: base.theme,
       ad_price_mid: data.ad && data.ad.price ? data.ad.price.mid : null,
+      ad_reach: data.ad ? data.ad.reach_estimate : null,
+      reach_per_1000: data.ad ? data.ad.reach_per_1000_subscribers : null,
+      cpm_mid: data.theme && data.theme.cpm ? data.theme.cpm.mid : null,
+      rating: data.risk && data.risk.score != null ? 100 - data.risk.score : null,
+      posts: data.stats ? data.stats.posts_analyzed : null,
       added_at: new Date().toISOString()
     };
+  }
+
+  function renderCompareTable(items) {
+    if (!el.compareTable || !el.compareTableWrap) return;
+    if (items.length < 2) {
+      el.compareTableWrap.hidden = true;
+      el.compareTable.replaceChildren();
+      return;
+    }
+    el.compareTableWrap.hidden = false;
+
+    const rows = [
+      { label: "Тематика", key: "theme", better: null, format: (v) => v || "—" },
+      { label: "Подписчики / участники", key: "subscribers", better: "high", format: compact },
+      { label: "Охват (зрелый)", key: "ad_reach", better: "high", format: compact },
+      { label: "Охват на 1000", key: "reach_per_1000", better: "high", format: (v) => (v == null ? "—" : num(v, 0) + "‰") },
+      { label: "ER", key: "er_percent", better: "high", format: (v) => (v == null ? "—" : percent(v, 2)) },
+      { label: "Риск накрутки", key: "risk_score", better: "low", format: (v) => (v == null ? "—" : v + "/100") },
+      { label: "CPM ниши, ₽", key: "cpm_mid", better: null, format: num },
+      { label: "Пост ≈", key: "ad_price_mid", better: null, format: (v) => (v == null ? "—" : num(v) + " ₽") }
+    ];
+
+    const table = elNew("div", "ctable");
+    // Заголовок: строки-колонки на мобильном
+    const head = elNew("div", "ctable__head");
+    head.append(elNew("span", "ctable__head-cell", ""));
+    items.forEach((item, index) => {
+      const cell = elNew("span", "ctable__head-cell ctable__head-cell--chan");
+      cell.append(elNew("span", "ctable__dot", String(index + 1)));
+      cell.append(elNew("span", "ctable__name", item.title));
+      head.append(cell);
+    });
+    table.append(head);
+
+    rows.forEach((row) => {
+      const values = items.map((item) => item[row.key]);
+      let bestIndex = -1;
+      const numeric = values.filter((v) => v != null).map(Number);
+      if (row.better && numeric.length > 1) {
+        const target = row.better === "high" ? Math.max(...numeric) : Math.min(...numeric);
+        if (numeric.filter((v) => v === target).length === 1) {
+          bestIndex = values.findIndex((v) => v != null && Number(v) === target);
+        }
+      }
+      const line = elNew("div", "ctable__row");
+      line.append(elNew("span", "ctable__label", row.label));
+      values.forEach((value, index) => {
+        const cell = elNew(
+          "span",
+          "ctable__cell" + (index === bestIndex ? " ctable__cell--best" : ""),
+          row.format(value)
+        );
+        line.append(cell);
+      });
+      table.append(line);
+    });
+
+    el.compareTable.replaceChildren(table);
   }
 
   function renderCompare() {
@@ -1557,6 +1666,8 @@
     if (el.compareAddBtn) {
       el.compareAddBtn.disabled = state.compareBusy || items.length >= COMPARE_LIMIT;
     }
+
+    renderCompareTable(items);
   }
 
   function showCompareError(title, hint) {

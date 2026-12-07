@@ -1958,3 +1958,122 @@ button {
   color: var(--tg-accent);
   background: color-mix(in srgb, var(--tg-accent) 12%, transparent);
 }
+
+/* ---------------- Таблица сравнения ---------------- */
+
+.compare__table-wrap {
+  margin-top: 20px;
+  animation: rise 0.3s ease both;
+}
+
+.ctable {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--tg-section-separator);
+  background: var(--tg-section-bg);
+  overflow: hidden;
+}
+
+.ctable__head,
+.ctable__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  align-items: center;
+  padding: 9px 11px;
+}
+
+.ctable__head {
+  border-bottom: 1px solid var(--tg-section-separator);
+  padding-bottom: 10px;
+}
+
+.ctable__row:nth-child(even) {
+  background: color-mix(in srgb, var(--tg-text) 3%, transparent);
+}
+
+.ctable__head-cell {
+  font-size: 10.5px;
+  font-weight: 650;
+  color: var(--tg-hint);
+  min-width: 0;
+}
+
+.ctable__head-cell--chan {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ctable__dot {
+  flex: 0 0 auto;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 9.5px;
+  font-weight: 750;
+  color: #fff;
+  background: var(--tg-accent);
+}
+
+.ctable__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--tg-text);
+  font-size: 10.5px;
+  font-weight: 650;
+}
+
+.ctable__label {
+  font-size: 11px;
+  color: var(--tg-hint);
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ctable__cell {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ctable__cell--best {
+  color: var(--ok);
+}
+
+.ctable__cell--best::after {
+  content: " ↑";
+  font-size: 9px;
+  opacity: 0.8;
+}
+
+.compare__disclaimer {
+  margin: 10px 0 0;
+  font-size: 11px;
+  color: var(--tg-hint);
+  opacity: 0.85;
+}
+
+@media (max-width: 389px) {
+  .ctable__head,
+  .ctable__row {
+    padding: 8px 9px;
+    gap: 4px;
+  }
+
+  .ctable__cell {
+    font-size: 11.5px;
+  }
+
+  .ctable__label {
+    font-size: 10px;
+  }
+}

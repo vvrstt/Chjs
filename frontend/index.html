@@ -106,7 +106,7 @@
         <section class="loading" id="loading" aria-live="polite" hidden>
           <div class="loading__spinner" aria-hidden="true"></div>
           <p class="loading__title" id="loadingTitle">Собираем данные из Telegram…</p>
-          <p class="loading__text">Проверяем посты, реакции и аудиторию. Обычно 3–10 секунд.</p>
+          <p class="loading__text" id="loadingText">Проверяем посты, реакции и аудиторию. Обычно 3–10 секунд.</p>
         </section>
 
         <section class="history" id="historyBlock" hidden>
@@ -286,7 +286,7 @@
       <section class="tab-view" id="viewCompare" hidden>
         <div class="tab-head">
           <h2>Сравнение каналов</h2>
-          <p>Добавьте до трёх каналов и держите их под рукой. Полная таблица метрик появится в одном из следующих обновлений.</p>
+          <p>До трёх каналов рядом: охват, риск, тематика и ориентировочная цена поста.</p>
         </div>
 
         <form class="search" id="compareForm" autocomplete="off" novalidate>
@@ -323,6 +323,18 @@
 
         <ul class="compare__list" id="compareList"></ul>
         <p class="compare__hint" id="compareHint">Пока пусто. Добавьте канал — он появится в списке.</p>
+
+        <section class="compare__table-wrap" id="compareTableWrap" hidden>
+          <div class="section-head">
+            <h3>Метрики</h3>
+            <span class="section-head__meta">лучшее значение — зелёным</span>
+          </div>
+          <div class="compare__table" id="compareTable"></div>
+          <p class="compare__disclaimer" id="compareDisclaimer">
+            Охват и цена считаются по зрелым постам за 90 дней. Цена — ориентир для торга,
+            а не гарантия: формат, нативность и сезон влияют на итоговую ставку.
+          </p>
+        </section>
       </section>
 
       <!-- ------------------------------- КАТАЛОГ ------------------------------- -->
