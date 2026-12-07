@@ -171,3 +171,74 @@ def test_invalid_targets():
     for bad in ("", "https://example.com/channel", "@a", "not a link"):
         with pytest.raises(InvalidTargetError):
             normalize_target(bad)
+
+
+# --- capabilities: чаты и каналы считаются по-разному -----------------------
+
+
+def test_capabilities_channel():
+    from backend.analyzer import _capabilities
+
+    caps = _capabilities("channel")
+    assert caps["has_subscribers"] is True
+    assert caps["has_er"] is True
+    assert caps["has_reach"] is True
+    assert caps["has_reactions"] is True
+    assert caps["subscriber_label"] == "Подписчики"
+
+
+def test_capabilities_chat():
+    from backend.analyzer import _capabilities
+
+    for kind in ("supergroup", "group"):
+        caps = _capabilities(kind)
+        assert caps["has_subscribers"] is False, kind
+        assert caps["has_er"] is False, kind
+        assert caps["has_reach"] is False, kind
+        assert caps["subscriber_label"] == "Участники", kind
+
+
+def test_capabilities_unknown_kind_is_safe():
+    from backend.analyzer import _capabilities
+
+    caps = _capabilities("something")
+    assert caps["has_views"] is False
+    assert caps["has_er"] is False
+
+
+def test_capabilities_returns_copy():
+    from backend.analyzer import CAPABILITIES, _capabilities
+
+    caps = _capabilities("channel")
+    caps["has_er"] = False
+    assert CAPABILITIES["channel"]["has_er"] is True
+
+
+def test_chat_does_not_get_zero_reactions_signal():
+    """В чатах ноль реакций при тысячах просмотров — норма, не сигнал."""
+    stats = {"avg_views": 8000, "posts_with_views": 20, "cv_percent": 40.0, "avg_reactions": 0}
+    channel = _post_signals("channel", stats, subscribers=10000, reactions_enabled=None, comments_enabled=False)
+    chat = _post_signals(
+        "supergroup", stats, subscribers=None, reactions_enabled=None, comments_enabled=False, is_chat=True
+    )
+    assert "zero_reactions" in {item.code for item in channel}
+    assert "zero_reactions" not in {item.code for item in chat}
+
+
+def test_chat_views_are_not_er():
+    """Для чатов ER не считается, даже если участников много."""
+    analyzer = make_analyzer()
+    posts = posts_from_views([5000] * 20)
+    channel_stats = analyzer._build_stats(posts, subscribers=10000, kind="channel")
+    chat_stats = analyzer._build_stats(posts, subscribers=10000, kind="supergroup")
+    assert channel_stats["er_percent"] == 50.0
+    assert chat_stats["er_percent"] is None
+
+
+def test_chat_gets_no_low_reach_signal():
+    """Сигнал «низкий охват» относится только к каналам."""
+    stats = {"avg_views": 50, "posts_with_views": 20, "cv_percent": 40.0, "er_percent": 0.5}
+    chat = _post_signals(
+        "supergroup", stats, subscribers=None, reactions_enabled=None, comments_enabled=False, is_chat=True
+    )
+    assert "very_low_reach" not in {item.code for item in chat}
