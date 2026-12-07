@@ -31,6 +31,7 @@ from telethon.sessions import StringSession
 from telethon.tl.functions.channels import GetFullChannelRequest
 from telethon.tl.functions.messages import CheckChatInviteRequest, GetFullChatRequest
 from telethon.tl.functions.users import GetFullUserRequest
+
 from telethon.tl.types import (
     Channel,
     ChannelForbidden,
@@ -44,6 +45,11 @@ from telethon.tl.types import (
     MessageService,
     User,
 )
+
+try:  # поддержка и пакетного импорта (backend.analyzer), и плоского (analyzer)
+    from .themes import BASE_CPM_RUB, classify as classify_theme, cpm_range
+except ImportError:  # pragma: no cover - зависит от способа запуска
+    from themes import BASE_CPM_RUB, classify as classify_theme, cpm_range
 
 logger = logging.getLogger("chjs.analyzer")
 
@@ -1213,6 +1219,14 @@ class TelegramAnalyzer:
         if kind == "channel":
             signals += _slice_signals(period)
 
+        theme = self._build_theme(entity_payload, posts)
+        ad = self._build_ad(theme=theme, period=period, subscribers=subscribers) if kind == "channel" else None
+        if theme.get("label") is None and posts:
+            notes.append(
+                "Тематику определить не удалось: посты не дали явных совпадений. "
+                "Цена рекламы посчитана по средней нише."
+            )
+
         quality = None
         if kind == "supergroup":
             quality = await self._collect_chat_quality(target, entity, posts)
@@ -1233,6 +1247,8 @@ class TelegramAnalyzer:
             "capabilities": _capabilities(kind),
             "stats": stats,
             "period": period,
+            "theme": theme,
+            "ad": ad,
             "risk": risk,
             "chat_quality": quality,
             "bot_info": None,
@@ -1269,6 +1285,7 @@ class TelegramAnalyzer:
             notes.append(post_note)
         stats = self._build_stats(posts, participants, "group")
         period = self._build_period(posts, self._effective_window(posts), reached_limit)
+        theme = self._build_theme(entity_payload, posts)
 
         quality = await self._collect_chat_quality(target, entity, posts)
         if not quality.get("available") and quality.get("reason"):
@@ -1297,6 +1314,8 @@ class TelegramAnalyzer:
             "capabilities": _capabilities("group"),
             "stats": stats,
             "period": period,
+            "theme": theme,
+            "ad": None,
             "risk": risk,
             "chat_quality": quality,
             "bot_info": None,
@@ -1348,6 +1367,8 @@ class TelegramAnalyzer:
             "capabilities": _capabilities("bot"),
             "stats": None,
             "period": None,
+            "theme": None,
+            "ad": None,
             "risk": risk,
             "chat_quality": None,
             "bot_info": bot_info,
@@ -1374,6 +1395,8 @@ class TelegramAnalyzer:
             "capabilities": _capabilities("user"),
             "stats": None,
             "period": None,
+            "theme": None,
+            "ad": None,
             "risk": None,
             "chat_quality": None,
             "bot_info": None,
@@ -1501,6 +1524,8 @@ class TelegramAnalyzer:
                 # окна означает, что дальше смотреть нечего.
                 if message_date is not None and message_date < cutoff:
                     break
+                # Первые 400 символов хватает для тематики; медиа не скачиваем.
+                raw_text = getattr(message, "raw_text", None) or getattr(message, "message", None) or ""
                 posts.append(
                     {
                         "views": getattr(message, "views", None),
@@ -1509,6 +1534,7 @@ class TelegramAnalyzer:
                         "comments": comments,
                         "date": message_date,
                         "author": str(author) if author is not None else None,
+                        "text": str(raw_text)[:400],
                     }
                 )
             else:
@@ -1653,6 +1679,79 @@ class TelegramAnalyzer:
             "mature_avg_views": round(statistics.fmean(mature_views)) if mature_views else None,
             "slices": slices,
             "truncated_by_limit": reached_limit,
+        }
+
+    def _build_theme(
+        self,
+        entity_payload: dict[str, Any],
+        posts: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Определяет тематику канала и рыночный CPM по ней."""
+
+        texts = [post.get("text") or "" for post in posts if post.get("text")]
+        result = classify_theme(
+            title=entity_payload.get("title") or "",
+            description=entity_payload.get("description") or "",
+            texts=texts,
+        )
+        payload = result.as_dict()
+        payload["cpm"] = cpm_range(result.cpm_multiplier)
+        return payload
+
+    def _build_ad(
+        self,
+        *,
+        theme: dict[str, Any],
+        period: dict[str, Any] | None,
+        subscribers: int | None,
+    ) -> dict[str, Any] | None:
+        """Ожидаемый охват и ориентировочная цена поста.
+
+        Считаем от медианы зрелых просмотров: у свежих постов охват ещё
+        не набран, и оценка цены занизилась бы. Цена поста — это охват ×
+        CPM ниши / 1000; медиана CPM берётся из тематики.
+        """
+
+        if not period:
+            return None
+        reach = period.get("mature_median_views") or period.get("mature_avg_views")
+        cpm = (theme or {}).get("cpm") or {}
+        if not reach or not cpm.get("mid"):
+            return None
+
+        mid = cpm["mid"]
+        low = cpm["low"]
+        high = cpm["high"]
+        price_mid = reach * mid / 1000
+        price_low = reach * low / 1000
+        price_high = reach * high / 1000
+
+        def _round_money(value: float) -> int:
+            if value >= 10000:
+                return int(round(value / 500.0) * 500)
+            if value >= 2000:
+                return int(round(value / 100.0) * 100)
+            return int(round(value / 10.0) * 10)
+
+        cpm_actual = None
+        if subscribers:
+            cpm_actual = round(reach / subscribers * 100, 1)
+
+        return {
+            "reach_estimate": int(reach),
+            "price": {
+                "low": _round_money(price_low),
+                "mid": _round_money(price_mid),
+                "high": _round_money(price_high),
+                "currency": "RUB",
+            },
+            "cpm": {"low": low, "mid": mid, "high": high, "unit": "RUB/1000 просмотров"},
+            "reach_per_1000_subscribers": cpm_actual,
+            "revenue_per_1000_views": round(mid / 1000, 2),
+            "disclaimer": (
+                "Ориентир для торга, а не приговор: цена зависит от формата, "
+                "нативности, эксклюзивности и сезона. Просмотры ≠ уникальные люди."
+            ),
         }
 
     def _build_stats(

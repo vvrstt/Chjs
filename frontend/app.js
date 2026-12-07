@@ -43,6 +43,17 @@
     riskScore: $("riskScore"),
     riskSummary: $("riskSummary"),
     signalsList: $("signalsList"),
+    adCard: $("adCard"),
+    themeBadge: $("themeBadge"),
+    themeRow: $("themeRow"),
+    themeLabel: $("themeLabel"),
+    themeMeta: $("themeMeta"),
+    adGrid: $("adGrid"),
+    adPrice: $("adPrice"),
+    adCurrency: $("adCurrency"),
+    adCtr: $("adCtr"),
+    adVerdict: $("adVerdict"),
+    adDisclaimer: $("adDisclaimer"),
     periodCard: $("periodCard"),
     periodMeta: $("periodMeta"),
     periodSlices: $("periodSlices"),
@@ -111,8 +122,16 @@
     loadingTimer: null,
     tab: "home",
     compare: [],
-    compareBusy: false
+    compareBusy: false,
+    currency: "RUB",
+    ctr: 1.5
   };
+
+  // Курсы — грубые ориентиры, чтобы пересчитать валюту. Обновляются вручную
+  // вместе с таблицей CPM: точность здесь не критична, важен порядок.
+  const FX = { RUB: 1, USD: 100, EUR: 105 };
+  const CURRENCY_SYMBOL = { RUB: "₽", USD: "$", EUR: "€" };
+  const ADS_KEY = "chjs_ad_prefs_v1";
 
   const TABS = ["home", "compare", "catalog", "profile"];
   const TAB_TITLES = {
@@ -537,6 +556,7 @@
 
     renderHero(data);
     renderRisk(data.risk);
+    renderAd(data);
     renderPeriod(data);
     renderStats(data);
     renderAudience(data.chat_quality);
@@ -679,6 +699,227 @@
     requestAnimationFrame(() => {
       el.gaugeValue.style.strokeDashoffset = String(offset);
     });
+  }
+
+  function loadAdPrefs() {
+    try {
+      const raw = JSON.parse(window.localStorage.getItem(ADS_KEY) || "{}");
+      if (raw.currency && FX[raw.currency]) state.currency = raw.currency;
+      if (typeof raw.ctr === "number" && raw.ctr > 0) state.ctr = raw.ctr;
+    } catch (_) {
+      /* noop */
+    }
+  }
+
+  function saveAdPrefs() {
+    try {
+      window.localStorage.setItem(
+        ADS_KEY,
+        JSON.stringify({ currency: state.currency, ctr: state.ctr })
+      );
+    } catch (_) {
+      /* noop */
+    }
+  }
+
+  function money(valueRub, currency) {
+    const symbol = CURRENCY_SYMBOL[currency || state.currency];
+    const converted = Number(valueRub) / FX[currency || state.currency];
+    const rounded = converted >= 100000 ? Math.round(converted / 1000) * 1000 : converted >= 1000 ? Math.round(converted / 100) * 100 : Math.round(converted);
+    return num(rounded) + " " + symbol;
+  }
+
+  function renderAd(data) {
+    if (!el.adCard) return;
+    const theme = data.theme;
+    const ad = data.ad;
+    const caps = capabilitiesOf(data);
+
+    if (!theme && !ad) {
+      el.adCard.hidden = true;
+      return;
+    }
+    el.adCard.hidden = false;
+
+    // Тематика
+    if (theme && theme.label) {
+      el.themeRow.hidden = false;
+      el.themeLabel.textContent = theme.label;
+      const conf = Math.round((theme.confidence || 0) * 100);
+      el.themeMeta.textContent =
+        "уверенность " + conf + "% · совпадений " + theme.matches + " из " + theme.total_posts;
+      el.themeBadge.hidden = false;
+      el.themeBadge.textContent = theme.label.split(" / ")[0];
+    } else if (theme) {
+      el.themeRow.hidden = false;
+      el.themeLabel.textContent = "Смешанная тематика";
+      el.themeMeta.textContent = "выраженной ниши не нашлось — берём средний CPM";
+      el.themeBadge.hidden = true;
+    } else {
+      el.themeRow.hidden = true;
+    }
+
+    // Ключевые цифры
+    const grid = [];
+    if (ad) {
+      grid.push(adMetric("Ожидаемый охват", compact(ad.reach_estimate), "медиана зрелых постов"));
+      grid.push(
+        adMetric(
+          "Ориентир цены",
+          money(ad.price.low) + " – " + money(ad.price.high),
+          "медиана " + money(ad.price.mid)
+        )
+      );
+      grid.push(adMetric("CPM ниши", ad.cpm.low + "–" + ad.cpm.high + " ₽", "за 1000 просмотров"));
+      if (ad.reach_per_1000_subscribers != null) {
+        const tone = ad.reach_per_1000_subscribers < 10 ? "bad" : ad.reach_per_1000_subscribers < 20 ? "warn" : "ok";
+        grid.push(
+          adMetric("Охват на 1000 подписчиков", num(ad.reach_per_1000_subscribers, 0), "норма 15–40%", tone)
+        );
+      }
+      if (caps.has_er && data.risk && data.risk.score != null) {
+        const rating = adRating(data);
+        grid.push(adMetric("Рекламный рейтинг", rating + "/100", "риск и качество", rating >= 70 ? "ok" : rating >= 40 ? "warn" : "bad"));
+      }
+    }
+    el.adGrid.replaceChildren(...grid);
+
+    el.adDisclaimer.hidden = false;
+    el.adDisclaimer.textContent = ad
+      ? ad.disclaimer
+      : "Данных для оценки цены нет: нужны зрелые посты с просмотрами.";
+
+    updateAdVerdict(data);
+  }
+
+  function adRating(data) {
+    const risk = data.risk || {};
+    const stats = data.stats || {};
+    const entity = data.entity || {};
+    let score = 100 - (risk.score || 0);
+    if (stats.cv_percent != null) {
+      if (stats.cv_percent < 8) score -= 15;
+      else if (stats.cv_percent < 15) score -= 5;
+      else if (stats.cv_percent > 35) score += 3;
+    }
+    if (data.chat_quality && data.chat_quality.available) {
+      const q = data.chat_quality;
+      const penalty = Math.min(25, Math.round((q.deleted_percent || 0) * 0.8 + (q.bots_percent || 0) * 0.6 + (q.no_photo_percent || 0) * 0.15));
+      score -= penalty;
+    }
+    if (entity.verified) score += 3;
+    return Math.max(0, Math.min(100, Math.round(score)));
+  }
+
+  function adMetric(label, value, sub, tone) {
+    const node = elNew("div", "ad__metric");
+    node.append(elNew("span", "ad__metric-label", label));
+    node.append(elNew("span", "ad__metric-value" + (tone ? " ad__metric-value--" + tone : ""), value));
+    if (sub) node.append(elNew("span", "ad__metric-sub", sub));
+    return node;
+  }
+
+  function updateAdVerdict(data) {
+    if (!el.adVerdict) return;
+    const ad = data && data.ad;
+    const priceInput = el.adPrice ? Number(el.adPrice.value) : 0;
+    if (!ad || !priceInput || priceInput <= 0) {
+      el.adVerdict.hidden = true;
+      return;
+    }
+    const rub = priceInput * FX[state.currency];
+    const ratio = rub / ad.price.mid;
+    let tone = "ok";
+    let title = "Цена в рынке";
+    let detail = "";
+    if (ratio < 0.7) {
+      tone = "bad";
+      title = "Дешевле рынка на " + Math.round((1 - ratio) * 100) + "%";
+      detail = "Подозрительно дёшево: проверьте охват и накрутку перед размещением.";
+    } else if (ratio < 0.9) {
+      tone = "ok";
+      title = "Немного дешевле рынка";
+      detail = "Хорошее предложение, если метрики честные.";
+    } else if (ratio <= 1.15) {
+      title = "Цена в рынке";
+      detail = "Обычная цена для этой ниши и охвата.";
+    } else if (ratio <= 1.5) {
+      tone = "warn";
+      title = "Дороже рынка на " + Math.round((ratio - 1) * 100) + "%";
+      detail = "Переплата: торгуйтесь или сравните с другими каналами ниши.";
+    } else {
+      tone = "bad";
+      title = "Дороже рынка на " + Math.round((ratio - 1) * 100) + "%";
+      detail = "Существенно выше ориентира. Просите скидку или ищите другой канал.";
+    }
+
+    // CPM введённой цены и прогноз переходов
+    const reach = ad.reach_estimate || 0;
+    const cpmActual = reach ? Math.round((rub / reach) * 1000) : null;
+    const clicks = Math.round((reach * state.ctr) / 100);
+    const cpc = clicks ? rub / clicks : null;
+    const bits = [];
+    if (cpmActual) bits.push("ваш CPM — " + num(cpmActual) + " ₽");
+    bits.push("переходов ≈ " + num(clicks) + " при CTR " + String(state.ctr).replace(".", ",") + "%");
+    if (cpc) bits.push("цена перехода ≈ " + money(Math.round(cpc)));
+
+    el.adVerdict.hidden = false;
+    el.adVerdict.className = "ad__verdict ad__verdict--" + tone;
+    el.adVerdict.replaceChildren(
+      elNew("strong", "ad__verdict-title", title),
+      elNew("p", "ad__verdict-text", detail),
+      elNew("p", "ad__verdict-meta", bits.join(" · "))
+    );
+  }
+
+  function bindAd() {
+    if (!el.adCard) return;
+    loadAdPrefs();
+
+    if (el.adPrice) {
+      el.adPrice.addEventListener("input", () => updateAdVerdict(state.current));
+    }
+
+    if (el.adCurrency) {
+      el.adCurrency.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-cur]");
+        if (!button) return;
+        state.currency = button.dataset.cur;
+        el.adCurrency.querySelectorAll("[data-cur]").forEach((node) => {
+          node.classList.toggle("is-active", node.dataset.cur === state.currency);
+        });
+        saveAdPrefs();
+        renderAd(state.current || {});
+        haptic("light");
+      });
+    }
+
+    if (el.adCtr) {
+      el.adCtr.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-ctr]");
+        if (!button) return;
+        state.ctr = Number(button.dataset.ctr);
+        el.adCtr.querySelectorAll("[data-ctr]").forEach((node) => {
+          node.classList.toggle("is-active", Number(node.dataset.ctr) === state.ctr);
+        });
+        saveAdPrefs();
+        updateAdVerdict(state.current);
+        haptic("light");
+      });
+    }
+  }
+
+  function syncAdControls() {
+    if (el.adCurrency) {
+      el.adCurrency.querySelectorAll("[data-cur]").forEach((node) => {
+        node.classList.toggle("is-active", node.dataset.cur === state.currency);
+      });
+    }
+    if (el.adCtr) {
+      el.adCtr.querySelectorAll("[data-ctr]").forEach((node) => {
+        node.classList.toggle("is-active", Number(node.dataset.ctr) === state.ctr);
+      });
+    }
   }
 
   function renderPeriod(data) {
@@ -1267,6 +1508,7 @@
       er_percent: base.er_percent,
       risk_score: base.risk_score,
       theme: base.theme,
+      ad_price_mid: data.ad && data.ad.price ? data.ad.price.mid : null,
       added_at: new Date().toISOString()
     };
   }
@@ -1295,7 +1537,9 @@
         }
         if (item.avg_views != null) bits.push("охват " + compact(item.avg_views));
         if (item.risk_score != null) bits.push("риск " + item.risk_score);
+        if (item.ad_price_mid != null) bits.push("пост ≈ " + num(item.ad_price_mid) + " ₽");
         body.append(elNew("span", "compare__meta", bits.length ? bits.join(" · ") : "нет данных"));
+        if (item.theme) body.append(elNew("span", "compare__theme", item.theme));
         li.append(body);
 
         const removeBtn = elNew("button", "compare__remove");
@@ -1639,6 +1883,8 @@
     bindTabNavigation();
     bindHistory();
     bindCompare();
+    bindAd();
+    syncAdControls();
     updateProfile();
     renderHistory();
 
