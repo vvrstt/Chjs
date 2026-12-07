@@ -1871,6 +1871,99 @@ button {
   width: 100%;
 }
 
+/* Подписка: полоса квоты и промокод */
+.plan__quota {
+  margin: 0 0 16px;
+}
+
+.plan__bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--tg-section-separator);
+  overflow: hidden;
+}
+
+.plan__bar-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--tg-link), hsl(205 80% 62%));
+  transition: width 0.35s ease;
+}
+
+.plan__bar-fill.is-full {
+  background: linear-gradient(90deg, hsl(2 75% 58%), hsl(18 85% 60%));
+}
+
+.plan__quota-text {
+  margin: 8px 0 0;
+  color: var(--tg-hint);
+  font-size: 12px;
+}
+
+.plan__promo {
+  margin: 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--tg-section-separator);
+}
+
+.plan__promo-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.plan__promo-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 11px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--tg-section-separator);
+  background: var(--tg-secondary-bg);
+  color: var(--tg-text);
+  font: inherit;
+  font-size: 15px;
+  letter-spacing: 0.04em;
+}
+
+.plan__promo-input:focus {
+  outline: none;
+  border-color: var(--tg-link);
+}
+
+.plan__promo-input:disabled {
+  opacity: 0.65;
+}
+
+.plan__promo-row .btn {
+  flex: 0 0 auto;
+  width: auto;
+  padding-inline: 16px;
+}
+
+.plan__promo-note {
+  margin: 8px 0 0;
+  min-height: 16px;
+  color: var(--tg-hint);
+  font-size: 12px;
+}
+
+.plan__promo-note.is-ok {
+  color: hsl(145 65% 42%);
+}
+
+.plan__promo-note.is-bad {
+  color: hsl(2 75% 58%);
+}
+
+.potential__hint {
+  margin: 2px 0 0;
+  color: var(--tg-hint);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 .profile__footer {
   margin: 4px 0 0;
   text-align: center;

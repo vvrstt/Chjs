@@ -47,9 +47,9 @@ from telethon.tl.types import (
 )
 
 try:  # поддержка и пакетного импорта (backend.analyzer), и плоского (analyzer)
-    from .themes import BASE_CPM_RUB, classify as classify_theme, cpm_range
+    from .themes import auto_ctr, classify as classify_theme
 except ImportError:  # pragma: no cover - зависит от способа запуска
-    from themes import BASE_CPM_RUB, classify as classify_theme, cpm_range
+    from themes import auto_ctr, classify as classify_theme
 
 logger = logging.getLogger("chjs.analyzer")
 
@@ -1694,9 +1694,11 @@ class TelegramAnalyzer:
             description=entity_payload.get("description") or "",
             texts=texts,
         )
-        payload = result.as_dict()
-        payload["cpm"] = cpm_range(result.cpm_multiplier)
-        return payload
+        return result.as_dict()
+
+    @staticmethod
+    def _auto_ctr(demand: str | None) -> dict[str, Any]:
+        return auto_ctr(demand)
 
     def _build_ad(
         self,
@@ -1722,9 +1724,6 @@ class TelegramAnalyzer:
         mid = cpm["mid"]
         low = cpm["low"]
         high = cpm["high"]
-        price_mid = reach * mid / 1000
-        price_low = reach * low / 1000
-        price_high = reach * high / 1000
 
         def _round_money(value: float) -> int:
             if value >= 10000:
@@ -1737,20 +1736,28 @@ class TelegramAnalyzer:
         if subscribers:
             cpm_actual = round(reach / subscribers * 100, 1)
 
+        # CTR не спрашиваем у пользователя: считаем от спроса на нишу.
+        ctr = auto_ctr((theme or {}).get("demand"))
+        clicks = int(round(reach * ctr["percent"] / 100))
+        ctr["clicks"] = clicks
+        ctr["cpc"] = round(reach * mid / 1000 / clicks, 1) if clicks else None
+
         return {
             "reach_estimate": int(reach),
             "price": {
-                "low": _round_money(price_low),
-                "mid": _round_money(price_mid),
-                "high": _round_money(price_high),
+                "low": _round_money(reach * low / 1000),
+                "mid": _round_money(reach * mid / 1000),
+                "high": _round_money(reach * high / 1000),
                 "currency": "RUB",
             },
             "cpm": {"low": low, "mid": mid, "high": high, "unit": "RUB/1000 просмотров"},
             "reach_per_1000_subscribers": cpm_actual,
             "revenue_per_1000_views": round(mid / 1000, 2),
+            "ctr": ctr,
             "disclaimer": (
                 "Ориентир для торга, а не приговор: цена зависит от формата, "
-                "нативности, эксклюзивности и сезона. Просмотры ≠ уникальные люди."
+                "нативности, эксклюзивности и сезона. Просмотры ≠ уникальные люди. "
+                "CTR рассчитан по спросу в нише — это эвристика, а не гарантия."
             ),
         }
 

@@ -1,0 +1,214 @@
+/**
+ * Проверка блока подписки: квота, промокод, ошибка лимита.
+ * Запуск: node frontend/tests/subscription-check.cjs
+ */
+const fs = require("fs");
+const path = require("path");
+const { JSDOM } = require("jsdom");
+
+const ROOT = path.join(__dirname, "..");
+const html = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+const historySrc = fs.readFileSync(path.join(ROOT, "history.js"), "utf8");
+const appSrc = fs.readFileSync(path.join(ROOT, "app.js"), "utf8");
+
+let failed = 0;
+function check(name, condition) {
+  console.log(`${condition ? "PASS" : "FAIL"}  ${name}`);
+  if (!condition) failed += 1;
+}
+
+const freeState = {
+  plan: "free",
+  is_premium: false,
+  premium_forever: false,
+  free_limit: 3,
+  used: 1,
+  left: 2,
+  resets_in_seconds: 3600 * 24 * 2,
+  promo_used: null
+};
+
+const premiumState = {
+  plan: "premium",
+  is_premium: true,
+  premium_forever: true,
+  free_limit: 3,
+  used: 0,
+  left: null,
+  resets_in_seconds: 0,
+  promo_used: "vvrstt"
+};
+
+function boot(handlers) {
+  const dom = new JSDOM(html, { url: "https://vvrstt.github.io/Chjs/", runScripts: "outside-only", pretendToBeVisual: true });
+  const { window } = dom;
+  window.scrollTo = () => {};
+  window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  window.CHJS_CONFIG = { API_BASE_URL: "https://api.test" };
+  window.localStorage.clear();
+  // Минимальная initData: приложению нужно лишь наличие tg.initData,
+  // подпись проверяет сервер; здесь важно, что UI работает.
+  window.Telegram = {
+    WebApp: {
+      initData:
+        "query_id=AAH&user=%7B%22id%22%3A42%2C%22first_name%22%3A%22Test%22%7D&auth_date=1700000000&hash=abc",
+      initDataUnsafe: { user: { id: 42, first_name: "Test" } },
+      ready() {},
+      expand() {},
+      close() {},
+      colorScheme: "light",
+      themeParams: {},
+      onEvent() {},
+      offEvent() {},
+      HapticFeedback: null,
+      enableClosingConfirmation() {},
+      setHeaderColor() {},
+      setBackgroundColor() {},
+      isVersionAtLeast() { return true; }
+    }
+  };
+  window.fetch = (url, options) => {
+    const href = String(url);
+    if (handlers && handlers[href]) return handlers[href](options);
+    if (/\/api\/subscription/.test(href)) {
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, subscription: freeState }) });
+    }
+    return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true }) });
+  };
+  window.eval(historySrc);
+  window.eval(appSrc);
+  return window;
+}
+
+function whenReady(window, callback) {
+  const form = window.document.getElementById("searchForm");
+  const probe = new window.Event("submit", { bubbles: true, cancelable: true });
+  form.dispatchEvent(probe);
+  if (probe.defaultPrevented) return callback();
+  setTimeout(() => whenReady(window, callback), 20);
+}
+
+/* 1. Бесплатный тариф: квота и промокод */
+const win = boot(null);
+whenReady(win, () => {
+  setTimeout(() => {
+    const doc = win.document;
+    const card = doc.getElementById("planCard");
+    check("блок подписки есть", Boolean(card));
+    check("бейдж «Бесплатно»", doc.getElementById("planBadge").textContent === "Бесплатно");
+    check("заголовок про остаток", /Осталось 2 из 3/.test(doc.getElementById("planTitle").textContent));
+    check("полоса квоты показана", !doc.getElementById("planQuota").hidden);
+    check("в полосе треть использована", doc.getElementById("planBarFill").style.width === "33%");
+    check("в подписи есть сброс", /сброс через 2 дня/.test(doc.getElementById("planQuotaText").textContent));
+
+    const form = doc.getElementById("promoForm");
+    check("поле промокода в профиле", Boolean(doc.getElementById("promoInput")));
+    check("кнопка активации есть", Boolean(doc.getElementById("promoSubmit")));
+
+    // Пустой промокод — понятная ошибка без запроса к серверу.
+    form.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }));
+    check("пустой код отклонён", /Введите промокод/.test(doc.getElementById("promoNote").textContent));
+
+    /* 2. Успешная активация */
+    const win2 = boot({
+      "https://api.test/api/promo": () =>
+        Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () =>
+            Promise.resolve({
+              ok: true,
+              message: "Готово: премиум навсегда. Анализов без ограничений.",
+              subscription: premiumState
+            })
+        })
+    });
+    whenReady(win2, () => {
+      setTimeout(() => {
+        const d2 = win2.document;
+        d2.getElementById("promoInput").value = "vvrstt";
+        d2.getElementById("promoForm").dispatchEvent(new win2.Event("submit", { bubbles: true, cancelable: true }));
+        setTimeout(() => {
+          check("премиум включился", d2.getElementById("planBadge").textContent === "Премиум");
+          check("заголовок «навсегда»", /навсегда/i.test(d2.getElementById("planTitle").textContent));
+          check("квота скрыта у премиума", d2.getElementById("planQuota").hidden);
+          check("сообщение об успехе", /премиум навсегда/i.test(d2.getElementById("promoNote").textContent));
+          check("поле промокода заблокировано", d2.getElementById("promoInput").disabled);
+
+          /* 3. Неверный промокод */
+          const win3 = boot({
+            "https://api.test/api/promo": () =>
+              Promise.resolve({
+                ok: false,
+                status: 400,
+                json: () =>
+                  Promise.resolve({
+                    ok: false,
+                    error: { code: "promo_invalid", message: "Такого промокода нет. Проверьте написание.", subscription: freeState }
+                  })
+              })
+          });
+          whenReady(win3, () => {
+            setTimeout(() => {
+              const d3 = win3.document;
+              d3.getElementById("promoInput").value = "wrong";
+              d3.getElementById("promoForm").dispatchEvent(new win3.Event("submit", { bubbles: true, cancelable: true }));
+              setTimeout(() => {
+                check("ошибка промокода показана", /нет/.test(d3.getElementById("promoNote").textContent));
+                check("ошибка помечена красным", d3.getElementById("promoNote").className.indexOf("is-bad") >= 0);
+                check(
+                  "кнопка снова активна после ошибки",
+                  d3.getElementById("promoSubmit").disabled === false
+                );
+
+                /* 4. Лимит исчерпан: ошибка 402 */
+                const exhausted = { ...freeState, used: 3, left: 0 };
+                const win4 = boot({
+                  "https://api.test/api/analyze": () =>
+                    Promise.resolve({
+                      ok: false,
+                      status: 402,
+                      json: () =>
+                        Promise.resolve({
+                          ok: false,
+                          error: {
+                            code: "weekly_limit_reached",
+                            message: "Бесплатные 3 анализа в неделю израсходованы.",
+                            subscription: exhausted
+                          }
+                        })
+                    })
+                });
+                whenReady(win4, () => {
+                  setTimeout(() => {
+                    const d4 = win4.document;
+                    d4.getElementById("targetInput").value = "@crypto";
+                    d4.getElementById("searchForm").dispatchEvent(new win4.Event("submit", { bubbles: true, cancelable: true }));
+                    setTimeout(() => {
+                      check("ошибка лимита показана", !d4.getElementById("errorBox").hidden);
+                      check(
+                        "в ошибке есть путь к промокоду",
+                        /Профиль/.test(d4.getElementById("errorBox").textContent)
+                      );
+                      check(
+                        "профиль обновился на «лимит»",
+                        /Лимит на неделю/.test(d4.getElementById("planTitle").textContent)
+                      );
+                      check(
+                        "полоса квоты заполнена",
+                        d4.getElementById("planBarFill").className.indexOf("is-full") >= 0
+                      );
+
+                      console.log(failed === 0 ? "\nВсе проверки пройдены" : `\nПровалено проверок: ${failed}`);
+                      process.exit(failed === 0 ? 0 : 1);
+                    }, 250);
+                  }, 250);
+                });
+              }, 200);
+            }, 200);
+          });
+        }, 250);
+      }, 250);
+    });
+  }, 250);
+});

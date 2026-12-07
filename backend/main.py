@@ -31,6 +31,10 @@ try:  # запуск и как пакет (uvicorn backend.main:app), и из ba
 except ImportError:  # pragma: no cover
     from config import FRONTEND_DIR, Settings, configure_logging
 try:  # запуск и как пакет (uvicorn backend.main:app), и из backend/
+    from .subscriptions import SubscriptionStore
+except ImportError:  # pragma: no cover
+    from subscriptions import SubscriptionStore
+try:  # запуск и как пакет (uvicorn backend.main:app), и из backend/
     from .security import (
         InitDataError,
         RateLimiter,
@@ -60,6 +64,12 @@ class AnalyzeRequest(BaseModel):
     initData: str | None = Field(default=None, description="Алиас init_data для JS-клиентов")
 
 
+class PromoRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+    init_data: str | None = None
+    initData: str | None = None
+
+
 def _error(status: int, code: str, message: str, **extra: Any) -> JSONResponse:
     payload: dict[str, Any] = {"ok": False, "error": {"code": code, "message": message}}
     payload["error"].update(extra)
@@ -77,6 +87,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     webhook_task: asyncio.Task[bool] | None = None
     recovery_task: asyncio.Task[None] | None = None
     limiter = RateLimiter(settings.rate_limit_per_minute)
+    subscriptions = SubscriptionStore(free_limit=settings.free_analyses_per_week)
     health_state: dict[str, Any] = {"telegram": "not_configured", "bot": "not_configured"}
 
     async def ensure_analyzer(reraise: bool) -> TelegramAnalyzer | None:
@@ -249,6 +260,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             },
             "cache": {"ttl_seconds": settings.cache_ttl, "max_items": settings.cache_size},
             "rate_limit": {"per_minute": settings.rate_limit_per_minute},
+            "subscription": {
+                "free_analyses_per_week": settings.free_analyses_per_week,
+                "premium_unlimited": True,
+            },
         }
 
     # -- анализ ------------------------------------------------------------
@@ -278,6 +293,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "rate_limited",
                 f"Слишком много проверок. Подождите {retry_after} сек.",
                 retry_after=retry_after,
+            )
+
+        allowed, plan = subscriptions.can_analyze(auth.user_id)
+        if not allowed:
+            return _error(
+                402,
+                "weekly_limit_reached",
+                "Бесплатные 3 анализа в неделю израсходованы. "
+                "Откройте профиль и активируйте промокод — премиум снимает лимит.",
+                subscription=plan,
             )
 
         # Формат ссылки проверяем до обращения к Telegram: пользователь
@@ -322,7 +347,63 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             summarize_auth(auth)["name"],
             payload.url,
         )
-        return {"ok": True, "data": result}
+        return {
+            "ok": True,
+            "data": result,
+            "subscription": subscriptions.commit_analysis(auth.user_id),
+        }
+
+    # -- подписка ----------------------------------------------------------
+
+    def _auth_or_error(request: Request, payload: Any) -> tuple[WebAppAuth | None, JSONResponse | None]:
+        """Общая проверка initData для эндпоинтов профиля."""
+
+        init_data = extract_init_data(
+            body_value=getattr(payload, "init_data", None) or getattr(payload, "initData", None),
+            header_value=request.headers.get("X-Telegram-Init-Data"),
+            authorization=request.headers.get("Authorization"),
+        )
+        try:
+            return (
+                validate_init_data(
+                    init_data,
+                    settings.bot_token,
+                    max_age_seconds=settings.init_data_max_age,
+                ),
+                None,
+            )
+        except InitDataError as exc:
+            return None, _error(401, exc.code, exc.message)
+
+    @app.get("/api/subscription")
+    async def subscription_state(request: Request):
+        auth, error = _auth_or_error(request, None)
+        if error is not None:
+            return error
+        assert auth is not None
+        return {"ok": True, "subscription": subscriptions.snapshot(auth.user_id)}
+
+    @app.post("/api/promo")
+    async def activate_promo(request: Request, payload: PromoRequest):
+        auth, error = _auth_or_error(request, payload)
+        if error is not None:
+            return error
+        assert auth is not None
+
+        # Антибрутфорс: промокоды перебирают, поэтому отдельный лимит.
+        allowed, retry_after = limiter.check(f"promo:{auth.user_id}")
+        if not allowed:
+            return _error(
+                429,
+                "rate_limited",
+                f"Слишком много попыток. Подождите {retry_after} сек.",
+                retry_after=retry_after,
+            )
+
+        success, message, snapshot = subscriptions.redeem(auth.user_id, payload.code)
+        if not success:
+            return _error(400, "promo_invalid", message, subscription=snapshot)
+        return {"ok": True, "message": message, "subscription": snapshot}
 
     # -- webhook бота ------------------------------------------------------
 

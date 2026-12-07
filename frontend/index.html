@@ -208,18 +208,13 @@
                   <span class="potential__cur" id="potCurrency" role="group" aria-label="Валюта">
                     <button type="button" class="potential__cur-btn is-active" data-cur="RUB">₽</button>
                     <button type="button" class="potential__cur-btn" data-cur="USD">$</button>
-                    <button type="button" class="potential__cur-btn" data-cur="EUR">€</button>
                   </span>
                 </span>
               </label>
 
               <div class="potential__field">
-                <span class="potential__field-label">CTR для прогноза переходов</span>
-                <div class="potential__ctr" id="potCtr" role="group" aria-label="CTR">
-                  <button type="button" class="potential__ctr-btn" data-ctr="0.5">0,5%<small>новостники</small></button>
-                  <button type="button" class="potential__ctr-btn is-active" data-ctr="1.5">1,5%<small>тематика</small></button>
-                  <button type="button" class="potential__ctr-btn" data-ctr="3">3%<small>лояльная</small></button>
-                </div>
+                <span class="potential__field-label">CTR прогноза</span>
+                <p class="potential__hint" id="potCtrNote">Считается автоматически по тематике канала.</p>
               </div>
             </div>
 
@@ -367,14 +362,37 @@
           <p class="profile__note" id="profileNote">Откройте приложение из бота в Telegram — тогда здесь появятся ваши данные.</p>
         </article>
 
-        <article class="card plan">
+        <article class="card plan" id="planCard">
           <div class="card__head">
-            <h3>Тариф</h3>
-            <span class="badge badge--neutral">Скоро</span>
+            <h3>Подписка</h3>
+            <span class="badge badge--neutral" id="planBadge">Бесплатно</span>
           </div>
-          <p class="plan__title">Бесплатный доступ</p>
-          <p class="plan__text">Все проверки сейчас бесплатны и без ограничений по количеству. Платные тарифы с расширенными отчётами и мониторингом появятся позже.</p>
-          <button type="button" class="btn btn--ghost" id="planWaitBtn" disabled>Подписка скоро</button>
+          <p class="plan__title" id="planTitle">3 анализа в неделю</p>
+          <p class="plan__text" id="planText">Бесплатно доступно 3 проверки каналов за неделю. С подпиской — без ограничений.</p>
+
+          <div class="plan__quota" id="planQuota">
+            <div class="plan__bar"><span class="plan__bar-fill" id="planBarFill"></span></div>
+            <p class="plan__quota-text" id="planQuotaText">Осталось 3 из 3</p>
+          </div>
+
+          <form class="plan__promo" id="promoForm" autocomplete="off">
+            <label class="potential__field-label" for="promoInput">Промокод</label>
+            <div class="plan__promo-row">
+              <input
+                id="promoInput"
+                class="plan__promo-input"
+                type="text"
+                name="promo"
+                inputmode="text"
+                autocapitalize="characters"
+                spellcheck="false"
+                placeholder="Введите промокод"
+                maxlength="32"
+              />
+              <button type="submit" class="btn btn--primary" id="promoSubmit">Активировать</button>
+            </div>
+            <p class="plan__promo-note" id="promoNote" role="status" aria-live="polite"></p>
+          </form>
         </article>
 
         <p class="profile__footer" id="profileFooter">Chjs · данные профиля берутся из вашего Telegram и никуда не сохраняются на сервере.</p>
