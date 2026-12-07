@@ -58,6 +58,68 @@ TYPE_LABELS = {
     "user": "Пользователь",
 }
 
+
+# Что вообще можно посчитать для каждого типа ресурса.
+#
+# Каналы и чаты принципиально разные: в канале просмотры — это охват поста
+# среди подписчиков (по ним считают ER), а в чате просмотры — это сколько
+# участников пролистало ленту, к числу участников они отношения не имеют.
+# Поэтому фронтенд не должен рисовать «ER чата»: для чатов er_percent = None,
+# а сигналы про «низкий ER» и «ноль реакций» отключаются (см. _post_signals).
+CAPABILITIES = {
+    "channel": {
+        "has_subscribers": True,
+        "has_views": True,
+        "has_reactions": True,
+        "has_er": True,
+        "has_reach": True,
+        "subscriber_label": "Подписчики",
+        "views_label": "Охват постов",
+    },
+    "supergroup": {
+        "has_subscribers": False,
+        "has_views": True,
+        "has_reactions": True,
+        "has_er": False,
+        "has_reach": False,
+        "subscriber_label": "Участники",
+        "views_label": "Просмотры сообщений",
+    },
+    "group": {
+        "has_subscribers": False,
+        "has_views": True,
+        "has_reactions": True,
+        "has_er": False,
+        "has_reach": False,
+        "subscriber_label": "Участники",
+        "views_label": "Просмотры сообщений",
+    },
+    "bot": {
+        "has_subscribers": False,
+        "has_views": False,
+        "has_reactions": False,
+        "has_er": False,
+        "has_reach": False,
+        "subscriber_label": None,
+        "views_label": None,
+    },
+    "user": {
+        "has_subscribers": False,
+        "has_views": False,
+        "has_reactions": False,
+        "has_er": False,
+        "has_reach": False,
+        "subscriber_label": None,
+        "views_label": None,
+    },
+}
+
+
+def _capabilities(kind: str) -> dict[str, Any]:
+    """Копия флагов для конкретного типа ресурса (чтобы клиент не мог их менять)."""
+
+    return dict(CAPABILITIES.get(kind, CAPABILITIES["user"]))
+
 # ---------------------------------------------------------------------------
 # Ошибки
 # ---------------------------------------------------------------------------
@@ -371,11 +433,15 @@ def _post_signals(
     subscribers: int | None,
     reactions_enabled: bool | None,
     comments_enabled: bool,
+    is_chat: bool = False,
 ) -> list[Signal]:
     signals: list[Signal] = []
     avg_views = stats.get("avg_views")
     posts_with_views = stats.get("posts_with_views") or 0
     cv = stats.get("cv_percent")
+    # В чатах просмотры ≠ охват подписчиков, реакции часто отключены админами,
+    # а сообщения пишут сами участники. Сигналы про ER и «ноль реакций при
+    # тысячах просмотров» там дают ложные срабатывания — отключаем их.
 
     if not avg_views or posts_with_views < 3:
         return signals
@@ -499,7 +565,7 @@ def _post_signals(
     avg_reactions = stats.get("avg_reactions") or 0
     reactions_per_1000 = avg_reactions / avg_views * 1000 if avg_views else 0
 
-    if reactions_enabled is not False and avg_views >= 1000:
+    if not is_chat and reactions_enabled is not False and avg_views >= 1000:
         if avg_reactions == 0 and avg_views >= 2000:
             signals.append(
                 _signal(
@@ -536,7 +602,7 @@ def _post_signals(
             )
 
     avg_comments = stats.get("avg_comments") or 0
-    if comments_enabled and avg_views >= 5000 and avg_comments == 0:
+    if not is_chat and comments_enabled and avg_views >= 5000 and avg_comments == 0:
         signals.append(
             _signal(
                 "no_comments",
@@ -1048,6 +1114,7 @@ class TelegramAnalyzer:
             subscribers=subscribers,
             reactions_enabled=reactions_enabled,
             comments_enabled=comments_enabled,
+            is_chat=kind == "supergroup",
         )
 
         quality = None
@@ -1067,6 +1134,7 @@ class TelegramAnalyzer:
             "analyzed_at": _iso_now(),
             "cache_ttl_seconds": self._cache_ttl,
             "entity": entity_payload,
+            "capabilities": _capabilities(kind),
             "stats": stats,
             "risk": risk,
             "chat_quality": quality,
@@ -1116,6 +1184,7 @@ class TelegramAnalyzer:
             subscribers=participants,
             reactions_enabled=None,
             comments_enabled=False,
+            is_chat=True,
         )
 
         confidence = _confidence_for("group", stats, quality)
@@ -1127,6 +1196,7 @@ class TelegramAnalyzer:
             "analyzed_at": _iso_now(),
             "cache_ttl_seconds": self._cache_ttl,
             "entity": entity_payload,
+            "capabilities": _capabilities("group"),
             "stats": stats,
             "risk": risk,
             "chat_quality": quality,
@@ -1176,6 +1246,7 @@ class TelegramAnalyzer:
             "analyzed_at": _iso_now(),
             "cache_ttl_seconds": self._cache_ttl,
             "entity": entity_payload,
+            "capabilities": _capabilities("bot"),
             "stats": None,
             "risk": risk,
             "chat_quality": None,
@@ -1200,6 +1271,7 @@ class TelegramAnalyzer:
             "analyzed_at": _iso_now(),
             "cache_ttl_seconds": self._cache_ttl,
             "entity": entity_payload,
+            "capabilities": _capabilities("user"),
             "stats": None,
             "risk": None,
             "chat_quality": None,

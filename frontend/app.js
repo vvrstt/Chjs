@@ -119,6 +119,28 @@
   };
   const COMPARE_KEY = "chjs_compare_v1";
 
+  /**
+   * Флаги «что вообще можно посчитать» для этого типа ресурса.
+   * Бэкенд отдаёт их в data.capabilities; если ответ старый (или из кэша
+   * до обновления), выводим сами — чтобы UI не сломался.
+   */
+  function capabilitiesOf(data) {
+    const entity = (data && data.entity) || {};
+    const kind = entity.type || "channel";
+    if (data && data.capabilities) return data.capabilities;
+    const isChannel = kind === "channel";
+    const hasViews = kind === "channel" || kind === "supergroup" || kind === "group";
+    return {
+      has_subscribers: isChannel,
+      has_views: hasViews,
+      has_reactions: hasViews,
+      has_er: isChannel,
+      has_reach: isChannel,
+      subscriber_label: isChannel ? "Подписчики" : hasViews ? "Участники" : null,
+      views_label: isChannel ? "Охват постов" : hasViews ? "Просмотры сообщений" : null
+    };
+  }
+
   const LOADING_STEPS = [
     "Подключаемся к Telegram…",
     "Собираем метаданные ресурса…",
@@ -298,7 +320,8 @@
 
     let response;
     try {
-      response = await fetch(state.apiBase + "/api/analyze", {
+      // window.fetch — чтобы тесты (jsdom) могли подменить сеть; в браузере это тот же fetch.
+      response = await window.fetch(state.apiBase + "/api/analyze", {
         method: "POST",
         headers,
         body: JSON.stringify({
@@ -536,8 +559,10 @@
     el.heroAvatar.textContent = initials(title);
     applyAvatarColor(title);
 
+    const caps = capabilitiesOf(data);
     el.heroBadges.replaceChildren(
       badge(entity.type_label || "Ресурс", "accent"),
+      ...(caps.has_views && !caps.has_er ? [badge("Без ER", "neutral")] : []),
       ...(entity.verified ? [badge("✓ Проверен", "ok")] : []),
       ...(entity.scam ? [badge("Скам", "bad")] : []),
       ...(entity.fake ? [badge("Фейк", "bad")] : []),
@@ -561,8 +586,8 @@
 
     const meta = [];
     const subs = entity.subscribers != null ? entity.subscribers : entity.participants;
-    if (subs != null) {
-      meta.push(metaItem(entity.type === "channel" ? "Подписчики" : "Участники", compact(subs)));
+    if (subs != null && caps.subscriber_label) {
+      meta.push(metaItem(caps.subscriber_label, compact(subs)));
     }
     if (entity.created_at) {
       meta.push(metaItem("Создан", formatDate(entity.created_at)));
@@ -654,6 +679,7 @@
   function renderStats(data) {
     const stats = data.stats;
     const entity = data.entity || {};
+    const caps = capabilitiesOf(data);
     if (!stats) {
       el.metricsSection.hidden = true;
       return;
@@ -665,16 +691,22 @@
     const grid = [];
     const subs = entity.subscribers != null ? entity.subscribers : entity.participants;
 
-    if (entity.type === "channel" && subs != null) {
-      grid.push(metric("Подписчики", compact(subs), num(subs), null));
-    } else if (entity.type !== "bot" && subs != null) {
-      grid.push(metric("Участники", compact(subs), num(subs), null));
+    if (caps.subscriber_label && subs != null) {
+      grid.push(metric(caps.subscriber_label, compact(subs), num(subs), null));
     }
 
-    if (stats.avg_views != null) {
-      grid.push(metric("Средний охват", compact(stats.avg_views), num(stats.avg_views), stats.views_series));
+    if (stats.avg_views != null && caps.has_views) {
+      grid.push(
+        metric(
+          caps.has_reach ? "Средний охват" : "Просмотры сообщений",
+          compact(stats.avg_views),
+          num(stats.avg_views),
+          stats.views_series
+        )
+      );
     }
-    if (stats.er_percent != null) {
+    // ER в чатах не считается: просмотры сообщений не соотносятся с участниками.
+    if (stats.er_percent != null && caps.has_er) {
       const tone = stats.er_percent < 1 ? "bad" : stats.er_percent < 3 ? "warn" : stats.er_percent > 120 ? "warn" : "ok";
       grid.push(metric("ER", percent(stats.er_percent, 2), "просмотры / подписчики", null, tone));
     }
@@ -697,8 +729,10 @@
         )
       );
     }
-    if (stats.median_views != null) {
-      grid.push(metric("Медиана охвата", compact(stats.median_views), num(stats.median_views), null));
+    if (stats.median_views != null && caps.has_views) {
+      grid.push(
+        metric(caps.has_reach ? "Медиана охвата" : "Медиана просмотров", compact(stats.median_views), num(stats.median_views), null)
+      );
     }
     if (stats.cv_percent != null) {
       const tone = stats.cv_percent < 8 ? "bad" : stats.cv_percent < 15 ? "warn" : "ok";
@@ -1403,8 +1437,11 @@
     lines.push("");
     const subs = entity.subscribers != null ? entity.subscribers : entity.participants;
     if (subs != null) lines.push("Подписчики/участники: " + num(subs));
-    if (stats.avg_views != null) lines.push("Средний охват: " + num(stats.avg_views));
-    if (stats.er_percent != null) lines.push("ER: " + percent(stats.er_percent, 2));
+    const caps = capabilitiesOf(data);
+    if (stats.avg_views != null) {
+      lines.push((caps.has_reach ? "Средний охват: " : "Просмотры сообщений: ") + num(stats.avg_views));
+    }
+    if (stats.er_percent != null && caps.has_er) lines.push("ER: " + percent(stats.er_percent, 2));
     if (stats.avg_reactions != null) lines.push("Средние реакции: " + num(stats.avg_reactions, 1));
     if (stats.posts_per_day != null) lines.push("Постов в день: " + num(stats.posts_per_day, 1));
     if ((risk.signals || []).length) {
