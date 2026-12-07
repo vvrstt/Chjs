@@ -9,23 +9,58 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Any, Callable
 
-from aiogram import Bot, Dispatcher, Router
+from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
-from aiogram.enums import ParseMode
+from aiogram.enums import ContentType, ParseMode
 from aiogram.filters import Command, CommandStart
 from aiogram.types import (
     BotCommand,
     BotCommandScopeDefault,
+    CallbackQuery,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    LabeledPrice,
     MenuButtonDefault,
     MenuButtonWebApp,
     Message,
+    PreCheckoutQuery,
     WebAppInfo,
 )
 
+try:  # и как пакет, и при запуске из backend/
+    from .payments import (
+        PLAN_BY_CODE,
+        PLANS,
+        build_payload,
+        parse_payload,
+        purchase_from_payment,
+    )
+except ImportError:  # pragma: no cover
+    from payments import (
+        PLAN_BY_CODE,
+        PLANS,
+        build_payload,
+        parse_payload,
+        purchase_from_payment,
+    )
+
 logger = logging.getLogger("chjs.bot")
+
+# Платёжный провайдер звёзд: у Telegram это пустая строка.
+STARS_PROVIDER = ""
+PAYMENTS_READY = True
+
+SUB_TEXT = (
+    "<b>Подписка на Chjs</b> ⭐\n\n"
+    "Бесплатно — 3 анализа в неделю. С подпиской — без ограничений:\n"
+    "любой канал, чат или бот, сколько нужно, плюс история проверок.\n\n"
+    "Месяц — 100 ★. Дольше — дешевле:\n"
+    "• 3 месяца — 210 ★ вместо 300 ★ (−30 %)\n"
+    "• 12 месяцев — 600 ★ вместо 1200 ★ (−50 %)\n\n"
+    "Оплата проходит звёздами Telegram. Срок добавляется к текущему."
+)
 
 START_TEXT = (
     "<b>Chjs — проверка Telegram-каналов, чатов и ботов</b>\n\n"
@@ -50,24 +85,151 @@ HELP_TEXT = (
 )
 
 
-def build_dispatcher(webapp_url: str) -> Dispatcher:
-    """Роутер с /start и /help. webapp_url может быть пустым — тогда без кнопки."""
+def build_dispatcher(
+    webapp_url: str,
+    on_purchase: Callable[[Any], tuple[bool, str]] | None = None,
+) -> Dispatcher:
+    """Роутер с /start, /help и покупкой подписки за звёзды.
+
+    `on_purchase` вызывается после успешной оплаты и зачисляет срок;
+    так бот не знает про хранилище подписок, а лишь сообщает о платеже.
+    """
 
     router = Router(name="chjs")
 
     @router.message(CommandStart())
     async def handle_start(message: Message) -> None:
         keyboard = None
+        rows: list[list[InlineKeyboardButton]] = []
         if webapp_url.startswith("https://"):
-            keyboard = InlineKeyboardMarkup(
-                inline_keyboard=[
-                    [InlineKeyboardButton(text="🚀 Открыть Mini App", web_app=WebAppInfo(url=webapp_url))]
-                ]
-            )
+            rows.append([InlineKeyboardButton(text="🚀 Открыть Mini App", web_app=WebAppInfo(url=webapp_url))])
+        if PAYMENTS_READY:
+            rows.append([InlineKeyboardButton(text="⭐ Подписка за звёзды", callback_data="sub:menu")])
+        if rows:
+            keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
         await message.answer(
             START_TEXT,
             reply_markup=keyboard,
             link_preview_is_disabled=True,
+        )
+
+
+    def sub_keyboard() -> InlineKeyboardMarkup:
+        """Карточки тарифов: одна кнопка = один план."""
+
+        rows = []
+        for plan in PLANS:
+            mark = "🔥 " if plan["popular"] else "⭐ "
+            discount = f" (−{plan['discount']} %)" if plan["discount"] else ""
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        text=f"{mark}{plan['title']} — {plan['stars']} ★{discount}",
+                        callback_data=f"sub:buy:{plan['code']}",
+                    )
+                ]
+            )
+        rows.append([InlineKeyboardButton(text="❌ Закрыть", callback_data="sub:close")])
+        return InlineKeyboardMarkup(inline_keyboard=rows)
+
+    @router.message(Command("subscribe"))
+    async def handle_subscribe(message: Message) -> None:
+        await message.answer(SUB_TEXT, reply_markup=sub_keyboard())
+
+    @router.callback_query(F.data == "sub:menu")
+    async def handle_sub_menu(callback: CallbackQuery) -> None:
+        await callback.answer()
+        await callback.message.answer(SUB_TEXT, reply_markup=sub_keyboard())
+
+    @router.callback_query(F.data == "sub:close")
+    async def handle_sub_close(callback: CallbackQuery) -> None:
+        await callback.answer("Закрыто")
+        try:
+            await callback.message.delete()
+        except Exception:  # noqa: BLE001 - сообщение могло быть уже удалено
+            logger.debug("Не удалось удалить сообщение с тарифами", exc_info=True)
+
+    @router.callback_query(F.data.startswith("sub:buy:"))
+    async def handle_sub_buy(callback: CallbackQuery) -> None:
+        """Выставляет счёт в звёздах. Ссылка открывается внутри Telegram."""
+
+        plan_code = (callback.data or "").split(":", 2)[-1]
+        plan = PLAN_BY_CODE.get(plan_code)
+        if plan is None:
+            await callback.answer("Тариф не найден", show_alert=True)
+            return
+
+        user_id = callback.from_user.id
+        try:
+            link = await callback.bot.create_invoice_link(
+                title=f"Chjs Премиум — {plan['title']}",
+                description=(
+                    f"Анализы без ограничений на {plan['months'] * 30} дней. "
+                    f"Тариф {plan['stars']} ★"
+                    + (f" вместо {plan['months'] * 100} ★." if plan["discount"] else ".")
+                ),
+                payload=build_payload(user_id, plan_code),
+                currency="XTR",
+                prices=[LabeledPrice(label=f"Chjs Премиум, {plan['title']}", amount=plan["stars"])],
+                provider_token=STARS_PROVIDER,
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("Не удалось выставить счёт в звёздах")
+            await callback.answer("Не получилось выставить счёт. Попробуйте позже.", show_alert=True)
+            return
+
+        await callback.answer()
+        await callback.message.answer(
+            f"Счёт на <b>{plan['stars']} ★</b> готов. Оплата внутри Telegram — "
+            "подписка включится автоматически.",
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [InlineKeyboardButton(text=f"⭐ Оплатить {plan['stars']} ★", url=link)]
+                ]
+            ),
+        )
+
+    @router.pre_checkout_query()
+    async def handle_pre_checkout(query: PreCheckoutQuery) -> None:
+        """Telegram спрашивает подтверждение за 10 секунд — отвечаем сразу."""
+
+        parsed = parse_payload(query.invoice_payload)
+        if parsed is None:
+            await query.answer(ok=False, error_message="Счёт устарел — выберите тариф заново.")
+            return
+
+        user_id, plan_code, _ = parsed
+        plan = PLAN_BY_CODE[plan_code]
+        # Счёт не должен быть оплачен с чужого аккаунта и не той суммой:
+        # payload несёт user_id, сверяем его с плательщиком.
+        if user_id != query.from_user.id:
+            await query.answer(ok=False, error_message="Этот счёт выставлен другому аккаунту.")
+            return
+        if query.currency != "XTR" or query.total_amount != plan["stars"]:
+            await query.answer(ok=False, error_message="Сумма счёта не совпадает с тарифом.")
+            return
+        await query.answer(ok=True)
+
+    @router.message(F.content_type == ContentType.SUCCESSFUL_PAYMENT)
+    async def handle_paid(message: Message) -> None:
+        payment = message.successful_payment
+        purchase = purchase_from_payment(payment) if payment else None
+        if purchase is None:
+            logger.warning("Пришёл непонятный платёж: %s", getattr(payment, "invoice_payload", "—"))
+            await message.answer("Платёж получен, но не удалось его опознать. Напишите в поддержку.")
+            return
+
+        if on_purchase is not None:
+            try:
+                _, text = on_purchase(purchase)
+            except Exception:  # noqa: BLE001
+                logger.exception("Ошибка зачисления оплаты %s", purchase.charge_id)
+                text = "Оплата получена. Подписка включится в течение минуты."
+        else:
+            text = "Оплата получена. Спасибо!"
+
+        await message.answer(
+            f"✅ <b>{text}</b>\n\nБесплатных ограничений больше нет — проверяйте сколько нужно.",
         )
 
     @router.message(Command("help"))
@@ -161,7 +323,10 @@ async def register_webhook(
             await bot.set_webhook(
                 url=webhook_url,
                 secret_token=secret_token or None,
-                allowed_updates=["message", "callback_query"],
+                # pre_checkout_query обязателен: без него Telegram не даст
+                # провести оплату звёздами. successful_payment приходит
+                # внутри message, отдельного типа апдейта нет.
+                allowed_updates=["message", "callback_query", "pre_checkout_query"],
                 drop_pending_updates=True,
                 max_connections=20,
             )

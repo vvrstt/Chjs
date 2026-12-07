@@ -39,6 +39,16 @@ const premiumState = {
   promo_used: "vvrstt"
 };
 
+const plansPayload = {
+  ok: true,
+  plans: [
+    { code: "1m", months: 1, stars: 100, discount: 0, title: "Месяц", short: "1 мес", popular: false, note: "Полный доступ на 30 дней", base_stars: 100, saved_stars: 0, per_month: 100 },
+    { code: "3m", months: 3, stars: 210, discount: 30, title: "3 месяца", short: "3 мес", popular: true, note: "Скидка 30 % · 70 ★ в месяц", base_stars: 300, saved_stars: 90, per_month: 70 },
+    { code: "12m", months: 12, stars: 600, discount: 50, title: "Год", short: "12 мес", popular: false, note: "Скидка 50 % · 50 ★ в месяц", base_stars: 1200, saved_stars: 600, per_month: 50 }
+  ],
+  currency: { code: "XTR", label: "звёзды Telegram", symbol: "★" }
+};
+
 function boot(handlers) {
   const dom = new JSDOM(html, { url: "https://vvrstt.github.io/Chjs/", runScripts: "outside-only", pretendToBeVisual: true });
   const { window } = dom;
@@ -70,6 +80,9 @@ function boot(handlers) {
   window.fetch = (url, options) => {
     const href = String(url);
     if (handlers && handlers[href]) return handlers[href](options);
+    if (/\/api\/plans/.test(href)) {
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(plansPayload) });
+    }
     if (/\/api\/subscription/.test(href)) {
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, subscription: freeState }) });
     }
@@ -100,6 +113,18 @@ whenReady(win, () => {
     check("полоса квоты показана", !doc.getElementById("planQuota").hidden);
     check("в полосе треть использована", doc.getElementById("planBarFill").style.width === "33%");
     check("в подписи есть сброс", /сброс через 2 дня/.test(doc.getElementById("planQuotaText").textContent));
+
+    // Витрина тарифов за звёзды
+    check("витрина тарифов показана", !doc.getElementById("planPlans").hidden);
+    const tiles = [...doc.querySelectorAll(".plan__tile")];
+    check("три тарифа", tiles.length === 3);
+    const tileText = tiles.map((t) => t.textContent).join(" | ");
+    check("месяц 100 ★", /100/.test(tiles[0].textContent));
+    check("3 месяца 210 ★", /210/.test(tiles[1].textContent));
+    check("год 600 ★", /600/.test(tiles[2].textContent));
+    check("скидки показаны", /−30%/.test(tileText) && /−50%/.test(tileText));
+    check("старая цена зачёркнута", /1200/.test(tileText));
+    check("популярный тариф помечен", tiles[1].className.indexOf("plan__tile--popular") >= 0);
 
     const form = doc.getElementById("promoForm");
     check("поле промокода в профиле", Boolean(doc.getElementById("promoInput")));
@@ -132,6 +157,7 @@ whenReady(win, () => {
           check("премиум включился", d2.getElementById("planBadge").textContent === "Премиум");
           check("заголовок «навсегда»", /навсегда/i.test(d2.getElementById("planTitle").textContent));
           check("квота скрыта у премиума", d2.getElementById("planQuota").hidden);
+          check("витрина скрыта у премиума", d2.getElementById("planPlans").hidden);
           check("сообщение об успехе", /премиум навсегда/i.test(d2.getElementById("promoNote").textContent));
           check("поле промокода заблокировано", d2.getElementById("promoInput").disabled);
 
@@ -199,8 +225,47 @@ whenReady(win, () => {
                         d4.getElementById("planBarFill").className.indexOf("is-full") >= 0
                       );
 
-                      console.log(failed === 0 ? "\nВсе проверки пройдены" : `\nПровалено проверок: ${failed}`);
-                      process.exit(failed === 0 ? 0 : 1);
+                      /* 5. Покупка: checkout отдаёт ссылку и открывается оплата */
+                      let openedUrl = null;
+                      const win5 = boot({
+                        "https://api.test/api/checkout": () =>
+                          Promise.resolve({
+                            ok: true,
+                            status: 200,
+                            json: () =>
+                              Promise.resolve({
+                                ok: true,
+                                plan: "3m",
+                                price: 210,
+                                currency: "XTR",
+                                invoice_url: "https://t.me/$invoice-test"
+                              })
+                          })
+                      });
+                      // openInvoice — официальный способ показать звёздный счёт.
+                      win5.Telegram.WebApp.openInvoice = (url, cb) => {
+                        openedUrl = url;
+                        if (cb) cb("paid");
+                      };
+
+                      whenReady(win5, () => {
+                        setTimeout(() => {
+                          const d5 = win5.document;
+                          const buyButton = d5.querySelector('.plan__tile [data-plan="3m"]');
+                          check("кнопка покупки 3 мес есть", Boolean(buyButton));
+                          buyButton.dispatchEvent(new win5.MouseEvent("click", { bubbles: true }));
+                          setTimeout(() => {
+                            check("счёт открыт через Telegram", openedUrl === "https://t.me/$invoice-test");
+                            check(
+                              "после оплаты просим перезагрузить подписку",
+                              /Оплачено/i.test(d5.getElementById("plansNote").textContent)
+                            );
+
+                            console.log(failed === 0 ? "\nВсе проверки пройдены" : `\nПровалено проверок: ${failed}`);
+                            process.exit(failed === 0 ? 0 : 1);
+                          }, 300);
+                        }, 250);
+                      });
                     }, 250);
                   }, 250);
                 });

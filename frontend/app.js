@@ -64,6 +64,9 @@
     promoInput: $("promoInput"),
     promoSubmit: $("promoSubmit"),
     promoNote: $("promoNote"),
+    planPlans: $("planPlans"),
+    planPlansList: $("planPlansList"),
+    plansNote: $("plansNote"),
     potVerdict: $("potVerdict"),
     potDisclaimer: $("potDisclaimer"),
     periodCard: $("periodCard"),
@@ -138,7 +141,8 @@
     compare: [],
     compareBusy: false,
     currency: "RUB",
-    subscription: null
+    subscription: null,
+    plans: null
   };
 
   // Курсы — грубые ориентиры, чтобы пересчитать валюту. Обновляются вручную
@@ -1842,9 +1846,16 @@
     el.planBadge.className = "badge " + (premium ? "badge--ok" : "badge--neutral");
 
     if (premium) {
-      el.planTitle.textContent = sub.premium_forever ? "Премиум навсегда" : "Премиум";
-      el.planText.textContent = "Анализов без ограничений. Спасибо, что вы с нами!";
+      el.planTitle.textContent = sub.premium_forever ? "Премиум навсегда" : "Премиум активен";
+      const until = sub.premium_until
+        ? " до " + new Date(sub.premium_until * 1000).toLocaleDateString("ru-RU")
+        : "";
+      el.planText.textContent =
+        (sub.premium_forever
+          ? "Анализов без ограничений — бессрочно."
+          : "Анализов без ограничений" + until + ".") + " Спасибо, что вы с нами!";
       el.planQuota.hidden = true;
+      if (el.planPlans) el.planPlans.hidden = true;
     } else {
       const limit = Number(sub.free_limit) || 3;
       const used = Number(sub.used) || 0;
@@ -1854,6 +1865,7 @@
         ? "Бесплатно доступно " + limit + " проверки каналов за неделю. С подпиской — без ограничений."
         : "Следующие " + limit + " проверки откроются " + pluralDays(sub.resets_in_seconds) + ". Промокод снимает лимит сразу.";
       el.planQuota.hidden = false;
+      if (el.planPlans) el.planPlans.hidden = false;
       el.planBarFill.style.width = Math.round(((limit - left) / Math.max(1, limit)) * 100) + "%";
       el.planBarFill.className = "plan__bar-fill" + (left ? "" : " is-full");
       el.planQuotaText.textContent = "Использовано " + used + " из " + limit + " · сброс " + pluralDays(sub.resets_in_seconds);
@@ -1867,6 +1879,135 @@
       el.promoNote.textContent = premium ? "Промокод активирован." : "Промокод уже использован.";
       el.promoNote.className = "plan__promo-note is-ok";
     }
+  }
+
+  async function loadPlans() {
+    if (!el.planPlans || state.apiBase === null) return;
+    try {
+      const response = await window.fetch(state.apiBase + "/api/plans");
+      const payload = await response.json();
+      if (payload && payload.ok && Array.isArray(payload.plans)) {
+        state.plans = payload.plans;
+        renderPlans(payload.plans);
+      }
+    } catch (_) {
+      /* витрина не критична: если не загрузилась, покупка всё равно доступна в боте */
+    }
+  }
+
+  function renderPlans(plans) {
+    if (!el.planPlans || !el.planPlansList) return;
+    const canBuy = !tg || !tg.initData ? false : true;
+    el.planPlans.hidden = false;
+
+    const cards = plans.map((plan) => {
+      const card = elNew("div", "plan__tile" + (plan.popular ? " plan__tile--popular" : ""));
+      if (plan.popular) card.append(elNew("span", "plan__tile-badge", "Выгодно"));
+      card.append(elNew("span", "plan__tile-title", plan.title));
+      const price = elNew("span", "plan__tile-price");
+      price.append(elNew("strong", "", String(plan.stars)));
+      price.append(elNew("span", "plan__tile-star", " ★"));
+      card.append(price);
+      if (plan.discount) {
+        card.append(elNew("span", "plan__tile-old", String(plan.base_stars) + " ★"));
+        card.append(elNew("span", "plan__tile-save", "−" + plan.discount + "%"));
+      } else {
+        card.append(elNew("span", "plan__tile-old", "100 ★ / мес"));
+      }
+      card.append(elNew("span", "plan__tile-note", plan.note));
+
+      const button = elNew("button", "btn btn--primary plan__tile-btn", "Купить");
+      button.type = "button";
+      button.dataset.plan = plan.code;
+      button.disabled = !canBuy;
+      if (!canBuy) button.title = "Оплата звёздами доступна внутри Telegram";
+      card.append(button);
+      return card;
+    });
+
+    el.planPlansList.replaceChildren(...cards);
+    if (!canBuy) {
+      el.plansNote.textContent = "Оплата звёздами доступна внутри Telegram — откройте приложение из бота.";
+    }
+  }
+
+  async function buyPlan(planCode) {
+    if (!el.plansNote) return;
+    if (!tg || !tg.initData) {
+      el.plansNote.textContent = "Оплата звёздами доступна только внутри Telegram.";
+      return;
+    }
+    const buttons = [...el.planPlansList.querySelectorAll("[data-plan]")];
+    buttons.forEach((button) => {
+      button.disabled = true;
+    });
+    el.plansNote.textContent = "Готовим счёт…";
+    el.plansNote.className = "plan__plans-note";
+
+    try {
+      const response = await window.fetch(state.apiBase + "/api/checkout", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Telegram-Init-Data": tg.initData
+        },
+        body: JSON.stringify({ plan: planCode, init_data: tg.initData })
+      });
+      const payload = await response.json();
+      if (payload && payload.ok && payload.invoice_url) {
+        el.plansNote.textContent = "Счёт на " + payload.price + " ★ готов — подтвердите оплату в Telegram.";
+        haptic("medium");
+        // Открываем счёт средствами Telegram: это официальный способ
+        // показать звёздный инвойс из Mini App.
+        if (tg.openInvoice) {
+          openStarsInvoice(payload.invoice_url);
+        } else if (tg.openLink) {
+          tg.openLink(payload.invoice_url);
+        } else {
+          window.open(payload.invoice_url, "_blank");
+        }
+      } else {
+        const error = (payload && payload.error) || {};
+        el.plansNote.textContent = error.message || "Не удалось выставить счёт.";
+        el.plansNote.className = "plan__plans-note is-bad";
+      }
+    } catch (_) {
+      el.plansNote.textContent = "Сервер не ответил. Попробуйте ещё раз.";
+      el.plansNote.className = "plan__plans-note is-bad";
+    } finally {
+      buttons.forEach((button) => {
+        button.disabled = false;
+      });
+    }
+  }
+
+  function openStarsInvoice(url) {
+    // openInvoice принимает ссылку и закрывает её сам на стороне Telegram.
+    try {
+      tg.openInvoice(url, (status) => {
+        if (status === "paid") {
+          el.plansNote.textContent = "Оплачено! Обновляем подписку…";
+          el.plansNote.className = "plan__plans-note is-ok";
+          setTimeout(loadSubscription, 1500);
+        } else if (status === "cancelled") {
+          el.plansNote.textContent = "Оплата отменена — подписка не изменилась.";
+        } else if (status === "failed") {
+          el.plansNote.textContent = "Telegram не смог провести платёж. Попробуйте ещё раз.";
+          el.plansNote.className = "plan__plans-note is-bad";
+        }
+      });
+    } catch (_) {
+      window.open(url, "_blank");
+    }
+  }
+
+  function bindPlans() {
+    if (!el.planPlansList) return;
+    el.planPlansList.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-plan]");
+      if (!button || button.disabled) return;
+      buyPlan(button.dataset.plan);
+    });
   }
 
   function pluralDays(seconds) {
@@ -2148,7 +2289,9 @@
     bindCompare();
     bindPotential();
     bindSubscription();
+    bindPlans();
     loadSubscription();
+    loadPlans();
     syncAdControls();
     updateProfile();
     renderHistory();

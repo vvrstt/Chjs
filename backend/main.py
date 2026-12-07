@@ -31,6 +31,10 @@ try:  # запуск и как пакет (uvicorn backend.main:app), и из ba
 except ImportError:  # pragma: no cover
     from config import FRONTEND_DIR, Settings, configure_logging
 try:  # запуск и как пакет (uvicorn backend.main:app), и из backend/
+    from .payments import PLAN_BY_CODE, build_payload, plans_for_ui
+except ImportError:  # pragma: no cover
+    from payments import PLAN_BY_CODE, build_payload, plans_for_ui
+try:  # запуск и как пакет (uvicorn backend.main:app), и из backend/
     from .subscriptions import SubscriptionStore
 except ImportError:  # pragma: no cover
     from subscriptions import SubscriptionStore
@@ -64,6 +68,12 @@ class AnalyzeRequest(BaseModel):
     initData: str | None = Field(default=None, description="Алиас init_data для JS-клиентов")
 
 
+class CheckoutRequest(BaseModel):
+    plan: str = Field(min_length=1, max_length=8)
+    init_data: str | None = None
+    initData: str | None = None
+
+
 class PromoRequest(BaseModel):
     code: str = Field(min_length=1, max_length=64)
     init_data: str | None = None
@@ -88,6 +98,67 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     recovery_task: asyncio.Task[None] | None = None
     limiter = RateLimiter(settings.rate_limit_per_minute)
     subscriptions = SubscriptionStore(free_limit=settings.free_analyses_per_week)
+
+    def apply_stars_purchase(purchase: Any) -> tuple[bool, str]:
+        """Зачисляет оплаченный звёздами срок. Вызывается из бота.
+
+        Журнал (если настроен) обновляется внутри store, а дедупликация
+        по charge_id защищает от повторной доставки одного платежа.
+        """
+
+        applied, message, _ = subscriptions.apply_purchase(
+            purchase.user_id,
+            purchase.months,
+            charge_id=purchase.charge_id,
+            plan_code=purchase.plan_code,
+            stars=purchase.stars,
+        )
+        return applied, message
+
+    async def restore_star_purchases() -> None:
+        """Поднимает оплаты из реестра звёзд после рестарта контейнера.
+
+        Render не хранит диск, а платежи живут в Telegram вечно: читаем
+        историю транзакций бота и зачисляем всё, чего ещё нет в памяти.
+        Ошибки глотаем — это восстановление, а не критический путь.
+        """
+
+        if bot is None:
+            return
+        try:
+            from aiogram.types import GetStarTransactions  # локально: не тянем на старте
+        except Exception:  # noqa: BLE001
+            return
+
+        try:
+            from .payments import purchase_from_transaction
+        except ImportError:  # pragma: no cover
+            from payments import purchase_from_transaction
+
+        restored = 0
+        offset = 0
+        try:
+            while True:
+                batch = await bot(GetStarTransactions(offset=offset, limit=100))
+                transactions = list(getattr(batch, "transactions", []) or [])
+                if not transactions:
+                    break
+                for transaction in transactions:
+                    purchase = purchase_from_transaction(transaction)
+                    if purchase is None:
+                        continue
+                    applied, _ = apply_stars_purchase(purchase)
+                    if applied:
+                        restored += 1
+                offset += len(transactions)
+                if len(transactions) < 100 or offset >= 1000:
+                    break
+        except Exception:  # noqa: BLE001
+            logger.warning("Не удалось прочитать реестр звёздных платежей", exc_info=True)
+            return
+
+        if restored:
+            logger.info("Восстановлено оплат из реестра звёзд: %s", restored)
     health_state: dict[str, Any] = {"telegram": "not_configured", "bot": "not_configured"}
 
     async def ensure_analyzer(reraise: bool) -> TelegramAnalyzer | None:
@@ -153,7 +224,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if settings.bot_ready:
             try:
                 bot = create_bot(settings.bot_token)
-                dispatcher = build_dispatcher(settings.webapp_url)
+                dispatcher = build_dispatcher(settings.webapp_url, on_purchase=apply_stars_purchase)
                 await dispatcher.emit_startup(bot=bot, dispatcher=dispatcher)
                 await on_bot_startup(bot, settings.webapp_url)
                 if settings.webhook_url:
@@ -167,6 +238,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         name="chjs-set-webhook",
                     )
                 health_state["bot"] = "ok"
+                # В фоне: реестр звёзд не должен задерживать готовность сервиса.
+                asyncio.create_task(restore_star_purchases(), name="chjs-restore-stars")
             except Exception:  # noqa: BLE001
                 health_state["bot"] = "error"
                 logger.exception("Не удалось инициализировать бота")
@@ -263,6 +336,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "subscription": {
                 "free_analyses_per_week": settings.free_analyses_per_week,
                 "premium_unlimited": True,
+                "stars": {"month": 100, "currency": "XTR", "enabled": True},
             },
         }
 
@@ -354,6 +428,69 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     # -- подписка ----------------------------------------------------------
+
+    @app.get("/api/plans")
+    async def subscription_plans() -> dict[str, Any]:
+        """Витрина тарифов: доступна без initData, это просто прайс."""
+
+        return {
+            "ok": True,
+            "plans": plans_for_ui(),
+            "currency": {"code": "XTR", "label": "звёзды Telegram", "symbol": "★"},
+            "free_analyses_per_week": settings.free_analyses_per_week,
+        }
+
+    @app.post("/api/checkout")
+    async def subscription_checkout(request: Request, payload: CheckoutRequest):
+        """Ссылка на оплату звёздами для тарифа из витрины."""
+
+        auth, error = _auth_or_error(request, payload)
+        if error is not None:
+            return error
+        assert auth is not None
+
+        plan = PLAN_BY_CODE.get(payload.plan)
+        if plan is None:
+            return _error(400, "unknown_plan", "Такого тарифа нет. Обновите страницу.")
+
+        if bot is None:
+            return _error(
+                503,
+                "payments_unavailable",
+                "Бот не подключён на сервере: оплата звёздами пока недоступна.",
+            )
+
+        try:
+            link = await bot.create_invoice_link(
+                title=f"Chjs Премиум — {plan['title']}",
+                description=(
+                    f"Анализы без ограничений на {plan['months'] * 30} дней. "
+                    f"Тариф {plan['stars']} ★"
+                    + (f" вместо {plan['months'] * 100} ★." if plan["discount"] else ".")
+                ),
+                payload=build_payload(auth.user_id, payload.plan),
+                currency="XTR",
+                prices=[
+                    {"label": f"Chjs Премиум, {plan['title']}", "amount": plan["stars"]}
+                ],
+                provider_token="",
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("Не удалось выставить счёт в звёздах (план %s)", payload.plan)
+            return _error(
+                502,
+                "invoice_failed",
+                "Telegram не дал выставить счёт. Попробуйте ещё раз через минуту.",
+            )
+
+        return {
+            "ok": True,
+            "plan": payload.plan,
+            "price": plan["stars"],
+            "currency": "XTR",
+            "invoice_url": link,
+        }
+
 
     def _auth_or_error(request: Request, payload: Any) -> tuple[WebAppAuth | None, JSONResponse | None]:
         """Общая проверка initData для эндпоинтов профиля."""

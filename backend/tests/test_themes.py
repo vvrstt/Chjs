@@ -6,8 +6,8 @@ from backend.analyzer import TelegramAnalyzer
 from backend.themes import (
     CATEGORIES,
     STEMS,
-    UPPER_BOUND_BUMP,
-    apply_upper_bump,
+    MARKET_DISCOUNT,
+    apply_market_discount,
     auto_ctr,
     classify,
     cpm_mid,
@@ -33,10 +33,13 @@ def test_taxonomy_has_market_categories():
         assert 0 < item["low"] < item["high"], item["code"]
 
 
-def test_upper_bound_bumped_by_30_percent():
+def test_prices_discounted_by_30_percent():
+    """Справочник — это запрошенные цены; реальные сделки ниже на 30%."""
+
     for item in CATEGORIES:
-        assert apply_upper_bump(item["high"]) == round(item["high"] * 1.3 / 10) * 10
-    assert UPPER_BOUND_BUMP == 1.3
+        assert apply_market_discount(item["high"]) == round(item["high"] * 0.7 / 10) * 10
+        assert apply_market_discount(item["low"]) == round(item["low"] * 0.7 / 10) * 10
+    assert MARKET_DISCOUNT == 0.7
 
 
 def test_every_category_has_stems():
@@ -80,7 +83,7 @@ def test_classify_humor_is_cheap():
         texts=["Смешные коты", "Прикол дня"],
     )
     assert result.code == "humor"
-    assert result.cpm_high <= 600  # дешёвая ниша: верх с запасом ≈585 ₽
+    assert result.cpm_high <= 400  # дешёвая ниша: 450 × 0.7 ≈ 320 ₽
 
 
 def test_classify_realty_is_expensive():
@@ -90,8 +93,8 @@ def test_classify_realty_is_expensive():
         texts=["Квартиры в новостройках", "Ипотека под 6%"],
     )
     assert result.code == "realty"
-    assert result.cpm_low >= 3500
-    assert result.cpm_mid >= 5000
+    assert result.cpm_low >= 2450  # 3500 × 0.7
+    assert result.cpm_mid >= 3500
 
 
 def test_classify_unknown_channel_returns_no_label():
@@ -134,15 +137,15 @@ def test_cpm_range_crypto_above_median():
 
 
 def test_cpm_range_matches_price_list():
-    """Диапазоны должны совпадать со справочником (низ) и верхом +30%."""
+    """Диапазоны — справочник минус 30% по обеим границам."""
     crypto = cpm_range("crypto")
-    assert crypto["low"] == 2000
-    assert crypto["mid"] == 3400
-    assert crypto["high"] == apply_upper_bump(4800)
+    assert crypto["low"] == 1400  # 2000 × 0.7
+    assert crypto["mid"] == 2380
+    assert crypto["high"] == apply_market_discount(4800)
     law = cpm_range("law")
-    assert law["low"] == 4000
-    assert law["mid"] == cpm_mid({"low": 4000, "high": 8500})
-    assert law["high"] == apply_upper_bump(8500)
+    assert law["low"] == 2800  # 4000 × 0.7
+    assert law["mid"] == 4375  # (2800 + 5950) / 2
+    assert law["high"] == apply_market_discount(8500)
 
 
 def test_auto_ctr_follows_niche_demand():
