@@ -317,11 +317,19 @@ WEBAPP_URL = https://<username>.github.io/<repo>
 | `WEBAPP_URL` | `https://<user>.github.io/<repo>` из шага 3.3 | да |
 | `RENDER_EXTERNAL_URL` | `https://<service>.onrender.com` | да |
 | `PYTHON_VERSION` | `3.11.4` | да |
-| `POSTS_LIMIT` | `50` | нет |
+| `POSTS_LIMIT` | `300` | нет |
+| `WINDOW_DAYS` | `90` | нет |
 | `PARTICIPANTS_LIMIT` | `100` | нет |
-| `CACHE_TTL_SECONDS` | `900` | нет |
+| `CACHE_TTL_SECONDS` | `3600` | нет |
 | `LOG_LEVEL` | `INFO` | нет |
 | `SERVE_FRONTEND` | `false` | нет |
+
+Про окно анализа: `WINDOW_DAYS=90` — смотрим посты за последние 90 дней
+(а если их меньше 10 — автоматически расширяем до 180). `POSTS_LIMIT=300` —
+страховка от FloodWait на очень частых каналах: если в окне больше 300 постов,
+берутся последние 300. Уменьшать `POSTS_LIMIT` стоит только если ловите
+ограничения Telegram. `CACHE_TTL_SECONDS=3600` — тяжёлый анализ за период
+кэшируется на час.
 
 Про `RENDER_EXTERNAL_URL`: Render подставляет эту переменную сам, но
 иногда она не видна при первом деплое. Откройте URL сервиса в браузере,

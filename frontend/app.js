@@ -43,6 +43,10 @@
     riskScore: $("riskScore"),
     riskSummary: $("riskSummary"),
     signalsList: $("signalsList"),
+    periodCard: $("periodCard"),
+    periodMeta: $("periodMeta"),
+    periodSlices: $("periodSlices"),
+    periodNote: $("periodNote"),
     metricsSection: $("metricsSection"),
     metricsMeta: $("metricsMeta"),
     metricsGrid: $("metricsGrid"),
@@ -533,6 +537,7 @@
 
     renderHero(data);
     renderRisk(data.risk);
+    renderPeriod(data);
     renderStats(data);
     renderAudience(data.chat_quality);
     renderBot(data.bot_info, data.entity);
@@ -674,6 +679,65 @@
     requestAnimationFrame(() => {
       el.gaugeValue.style.strokeDashoffset = String(offset);
     });
+  }
+
+  function renderPeriod(data) {
+    const period = data.period;
+    if (!el.periodCard) return;
+    if (!period || !period.slices || !period.slices.length) {
+      el.periodCard.hidden = true;
+      return;
+    }
+    el.periodCard.hidden = false;
+
+    const caps = capabilitiesOf(data);
+    const valueLabel = caps.has_reach ? "медиана охвата" : "медиана просмотров";
+    el.periodMeta.textContent = "за " + period.actual_days + " дн · " + valueLabel;
+
+    const filled = period.slices.filter((slice) => slice.posts > 0);
+    const max = Math.max(1, ...filled.map((slice) => slice.median_views || 0));
+
+    el.periodSlices.replaceChildren(
+      ...period.slices.map((slice, index) => {
+        const row = elNew("div", "slice");
+        const label =
+          index === 0 ? "Последние 30 дн" : index === 1 ? "30–60 дн назад" : "60–90 дн назад";
+        row.append(elNew("span", "slice__label", label));
+
+        const track = elNew("div", "slice__track");
+        const fill = elNew("div", "slice__fill");
+        const ratio = slice.median_views ? Math.max(3, (slice.median_views / max) * 100) : 0;
+        fill.style.width = ratio + "%";
+        if (slice.posts === 0) fill.classList.add("slice__fill--empty");
+        track.append(fill);
+        row.append(track);
+
+        row.append(
+          elNew(
+            "span",
+            "slice__value",
+            slice.median_views != null ? compact(slice.median_views) : "—"
+          )
+        );
+        row.append(elNew("span", "slice__posts", slice.posts + " " + plural(slice.posts, ["пост", "поста", "постов"])));
+        return row;
+      })
+    );
+
+    const bits = [];
+    if (period.mature_posts) {
+      bits.push(
+        "Медиана по " + period.mature_posts + " " + plural(period.mature_posts, ["зрелому посту", "зрелым постам", "зрелым постам"]) +
+          " (старше " + period.mature_after_days + " дней) — просмотры уже набраны"
+      );
+    } else {
+      bits.push("Зрелых постов пока нет: свежие просмотры ещё не набраны");
+    }
+    if (period.truncated_by_limit) {
+      bits.push("В окне больше постов, чем разрешает лимит Telegram, — взяты последние");
+    }
+    el.periodNote.textContent = bits.join(" · ");
+    el.periodNote.hidden = false;
   }
 
   function renderStats(data) {

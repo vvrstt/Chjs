@@ -21,7 +21,7 @@ import re
 import statistics
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -49,6 +49,21 @@ logger = logging.getLogger("chjs.analyzer")
 
 RISK_LOW_MAX = 29
 RISK_MEDIUM_MAX = 59
+
+# Окно анализа по дате, а не по числу постов.
+#
+# Почему так: в новостных пабликах 50 постов — это 2–3 дня, и накрутка
+# месячной давности в выборку просто не попадает. Смотрим 90 дней, а если
+# постов слишком мало для статистики — расширяем до 180.
+WINDOW_DAYS = 90
+FALLBACK_WINDOW_DAYS = 180
+MIN_POSTS_FOR_WINDOW = 10
+SLICE_DAYS = 30
+# Три среза по 30 дней: свежий месяц, прошлый, позапрошлый.
+SLICE_COUNT = 3
+# Пост «зрелый», если ему больше недели: у свежих просмотры ещё не набраны,
+# и они занижают медиану охвата.
+MATURE_AFTER_DAYS = 7
 
 TYPE_LABELS = {
     "channel": "Канал",
@@ -617,6 +632,70 @@ def _post_signals(
     return signals
 
 
+def _slice_signals(period: dict[str, Any] | None) -> list[Signal]:
+    """Ищет «полку» и резкий обвал охвата между месяцами.
+
+    Накрутку часто делают разово: месяц назад просмотры были в разы выше,
+    а потом вернулись к норме. Обратный случай — резкий обвал при том же
+    числе постов — тоже повод присмотреться.
+    """
+    if not period:
+        return []
+    slices = [item for item in period.get("slices") or [] if item.get("posts", 0) >= 5]
+    medians = [item.get("median_views") for item in slices]
+    usable = [value for value in medians if value]
+    if len(usable) < 2:
+        return []
+
+    newest = slices[0].get("median_views")
+    previous = slices[1].get("median_views")
+    signals: list[Signal] = []
+
+    if newest and previous and previous > 0 and newest / previous >= 3:
+        signals.append(
+            _signal(
+                "reach_spike",
+                "Резкий скачок охвата за последний месяц",
+                f"Медиана просмотров выросла с {_num(previous)} до {_num(newest)} "
+                f"(×{newest / previous:.1f}). Органический рост бывает, но такой "
+                "рывок без роста подписчиков часто означает докупку просмотров.",
+                10,
+                "medium",
+            )
+        )
+    if newest and previous and newest > 0 and previous / newest >= 3:
+        signals.append(
+            _signal(
+                "reach_shelf",
+                "Охват резко упал после прошлого месяца",
+                f"Медиана просмотров упала с {_num(previous)} до {_num(newest)}. "
+                "Похоже на «полку»: раньше просмотры накручивались, а теперь "
+                "канал вернулся к естественному уровню.",
+                14,
+                "medium",
+            )
+        )
+
+    # Полка на ровном уровне: два старых месяца почти одинаковы,
+    # а третий (свежий) заметно ниже при том же количестве постов.
+    if len(usable) >= 3 and newest and previous:
+        oldest = slices[2].get("median_views")
+        if oldest and newest > 0 and previous > 0:
+            if abs(previous - oldest) / oldest <= 0.12 and newest / previous <= 0.45:
+                signals.append(
+                    _signal(
+                        "reach_plateau",
+                        "Охват держался на одном уровне, затем упал",
+                        f"Два месяца подряд медиана была около {_num(previous)}, "
+                        f"а в свежем месяце — {_num(newest)}. Ровная «полка» "
+                        "с последующим падением — типичный след временной накрутки.",
+                        12,
+                        "medium",
+                    )
+                )
+    return signals
+
+
 def _audience_signals(quality: dict[str, Any]) -> list[Signal]:
     signals: list[Signal] = []
     sampled = quality.get("participants_sampled") or 0
@@ -818,13 +897,17 @@ class TelegramAnalyzer:
         api_id: int,
         api_hash: str,
         session_string: str,
-        posts_limit: int = 50,
+        posts_limit: int = 300,
         participants_limit: int = 100,
-        cache_ttl: int = 900,
+        cache_ttl: int = 3600,
         cache_size: int = 100,
         request_timeout: int = 45,
+        window_days: int = WINDOW_DAYS,
     ) -> None:
-        self.posts_limit = max(5, min(int(posts_limit), 100))
+        # Потолок на случай очень частых каналов: 300 постов ≈ 6 запросов
+        # истории. При 90 днях и 5 постах в день лимита хватает с запасом.
+        self.posts_limit = max(5, min(int(posts_limit), 300))
+        self.window_days = max(7, min(int(window_days), 365))
         self.participants_limit = max(10, min(int(participants_limit), 300))
         self.request_timeout = max(10, min(int(request_timeout), 90))
         self._cache: TTLCache[str, dict[str, Any]] = TTLCache(
@@ -1086,11 +1169,22 @@ class TelegramAnalyzer:
             f"Анализируются последние {self.posts_limit} публикаций — история может быть длиннее."
         )
 
-        posts, post_note = await self._collect_posts(target, entity)
+        posts, post_note, reached_limit = await self._collect_posts_windowed(target, entity)
         if post_note:
             notes.append(post_note)
 
         stats = self._build_stats(posts, subscribers, kind)
+        period = self._build_period(posts, self._effective_window(posts), reached_limit)
+        if period["requested_days"] > WINDOW_DAYS:
+            notes.append(
+                f"За {WINDOW_DAYS} дней постов мало — окно расширено до "
+                f"{period['requested_days']} дней, чтобы выборка была представительной."
+            )
+        if period["truncated_by_limit"]:
+            notes.append(
+                f"В окне больше {self.posts_limit} публикаций — анализ ограничен "
+                "последними постами, чтобы не упереться в лимиты Telegram."
+            )
         if posts and not stats.get("posts_with_views"):
             notes.append(
                 "Просмотры постов недоступны. Для приватных каналов Telegram скрывает метрики."
@@ -1116,6 +1210,8 @@ class TelegramAnalyzer:
             comments_enabled=comments_enabled,
             is_chat=kind == "supergroup",
         )
+        if kind == "channel":
+            signals += _slice_signals(period)
 
         quality = None
         if kind == "supergroup":
@@ -1136,6 +1232,7 @@ class TelegramAnalyzer:
             "entity": entity_payload,
             "capabilities": _capabilities(kind),
             "stats": stats,
+            "period": period,
             "risk": risk,
             "chat_quality": quality,
             "bot_info": None,
@@ -1167,10 +1264,11 @@ class TelegramAnalyzer:
         if is_basic_group:
             notes.append("Это классическая группа (не супергруппа): список участников и история ограничены.")
 
-        posts, post_note = await self._collect_posts(target, entity)
+        posts, post_note, reached_limit = await self._collect_posts_windowed(target, entity)
         if post_note:
             notes.append(post_note)
         stats = self._build_stats(posts, participants, "group")
+        period = self._build_period(posts, self._effective_window(posts), reached_limit)
 
         quality = await self._collect_chat_quality(target, entity, posts)
         if not quality.get("available") and quality.get("reason"):
@@ -1198,6 +1296,7 @@ class TelegramAnalyzer:
             "entity": entity_payload,
             "capabilities": _capabilities("group"),
             "stats": stats,
+            "period": period,
             "risk": risk,
             "chat_quality": quality,
             "bot_info": None,
@@ -1248,6 +1347,7 @@ class TelegramAnalyzer:
             "entity": entity_payload,
             "capabilities": _capabilities("bot"),
             "stats": None,
+            "period": None,
             "risk": risk,
             "chat_quality": None,
             "bot_info": bot_info,
@@ -1273,6 +1373,7 @@ class TelegramAnalyzer:
             "entity": entity_payload,
             "capabilities": _capabilities("user"),
             "stats": None,
+            "period": None,
             "risk": None,
             "chat_quality": None,
             "bot_info": None,
@@ -1367,9 +1468,20 @@ class TelegramAnalyzer:
         }
 
     async def _collect_posts(
-        self, target: dict[str, str], entity: Any
+        self,
+        target: dict[str, str],
+        entity: Any,
+        window_days: int | None = None,
     ) -> tuple[list[dict[str, Any]], str | None]:
+        """Собирает посты за окно по дате (по умолчанию 90 дней).
+
+        Останавливаемся, когда дошли до поста старше окна или упёрлись в
+        posts_limit (защита от FloodWait на сверхчастых каналах).
+        """
+        days = max(7, min(int(window_days or self.window_days), 365))
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
         posts: list[dict[str, Any]] = []
+        reached_limit = False
         try:
             async for message in self.client.iter_messages(entity, limit=self.posts_limit):
                 if isinstance(message, (MessageEmpty, MessageService)):
@@ -1384,16 +1496,24 @@ class TelegramAnalyzer:
                 comments = int(getattr(replies, "replies", 0) or 0) if replies else 0
 
                 author = getattr(message, "from_id", None)
+                message_date = _safe_date(getattr(message, "date", None))
+                # Сообщения приходят от новых к старым: первый пост старше
+                # окна означает, что дальше смотреть нечего.
+                if message_date is not None and message_date < cutoff:
+                    break
                 posts.append(
                     {
                         "views": getattr(message, "views", None),
                         "reactions": reactions,
                         "forwards": int(getattr(message, "forwards", 0) or 0),
                         "comments": comments,
-                        "date": _safe_date(getattr(message, "date", None)),
+                        "date": message_date,
                         "author": str(author) if author is not None else None,
                     }
                 )
+            else:
+                # Цикл закончился сам — значит, упёрлись в posts_limit.
+                reached_limit = True
         except errors.FloodWaitError:
             raise
         except (errors.ChannelPrivateError, errors.ChatAdminRequiredError) as exc:
@@ -1404,6 +1524,136 @@ class TelegramAnalyzer:
             return posts, "Не удалось прочитать часть истории сообщений."
 
         return posts, None
+
+    async def _collect_posts_windowed(
+        self, target: dict[str, str], entity: Any
+    ) -> tuple[list[dict[str, Any]], str | None, bool]:
+        """Собирает посты за окно, расширяя его до 180 дней при малой выборке.
+
+        Возвращает (посты, предупреждение, упёрлись_ли_в_лимит).
+        Второй проход по истории стоит дорого, поэтому делаем его только
+        когда постов действительно мало.
+        """
+        posts, note = await self._collect_posts(target, entity, self.window_days)
+        reached_limit = len(posts) >= self.posts_limit
+        if len(posts) >= MIN_POSTS_FOR_WINDOW or reached_limit:
+            return posts, note, reached_limit
+
+        wider, wider_note = await self._collect_posts(target, entity, FALLBACK_WINDOW_DAYS)
+        if len(wider) > len(posts):
+            return wider, wider_note or note, len(wider) >= self.posts_limit
+        return posts, note, reached_limit
+
+    def _effective_window(self, posts: list[dict[str, Any]]) -> int:
+        """Сколько дней реально покрывает выборка (для честной подписи в UI)."""
+        dates = [item["date"] for item in posts if item.get("date") is not None]
+        if not dates:
+            return self.window_days
+        newest = max(dates)
+        oldest = min(dates)
+        span = (newest - oldest).total_seconds() / 86400
+        # Окно — от самого старого поста до «сейчас», но не меньше запрошенного
+        # минимума и не больше максимального.
+        now = datetime.now(timezone.utc)
+        covered = (now - oldest).total_seconds() / 86400
+        if covered <= self.window_days:
+            return self.window_days
+        if span <= FALLBACK_WINDOW_DAYS and covered >= FALLBACK_WINDOW_DAYS:
+            return FALLBACK_WINDOW_DAYS
+        return min(FALLBACK_WINDOW_DAYS, max(self.window_days, round(covered)))
+
+    # -- окно, срезы, зрелые посты -----------------------------------------
+
+    def _slice_by_days(
+        self, posts: list[dict[str, Any]], slice_days: int
+    ) -> list[list[dict[str, Any]]]:
+        """Делит посты на последовательные срезы по N дней (новые первыми).
+
+        Индекс 0 — последние N дней, индекс 1 — от N до 2N дней назад и т.д.
+        Пустые срезы сохраняются: фронтенду важно видеть «в этом месяце
+        вообще ничего не публиковали».
+        """
+        now = datetime.now(timezone.utc)
+        slices: list[list[dict[str, Any]]] = []
+        for index in range(SLICE_COUNT):
+            end = now - timedelta(days=index * slice_days)
+            start = end - timedelta(days=slice_days)
+            bucket = [
+                post
+                for post in posts
+                if post.get("date") is not None and start <= post["date"] < end
+            ]
+            slices.append(bucket)
+        return slices
+
+    @staticmethod
+    def _slice_stats(posts: list[dict[str, Any]]) -> dict[str, Any]:
+        views = [item["views"] for item in posts if item.get("views") is not None]
+        reactions = [item["reactions"] for item in posts]
+        return {
+            "posts": len(posts),
+            "posts_with_views": len(views),
+            "median_views": round(statistics.median(views)) if views else None,
+            "avg_views": round(statistics.fmean(views)) if views else None,
+            "avg_reactions": round(statistics.fmean(reactions), 1) if reactions else None,
+        }
+
+    def _build_slices(self, posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        now = datetime.now(timezone.utc)
+        result: list[dict[str, Any]] = []
+        for index, bucket in enumerate(self._slice_by_days(posts, SLICE_DAYS)):
+            stats = self._slice_stats(bucket)
+            end = now - timedelta(days=index * SLICE_DAYS)
+            start = end - timedelta(days=SLICE_DAYS)
+            result.append(
+                {
+                    "index": index,
+                    "from": _date_str(start),
+                    "to": _date_str(end),
+                    "period_days": SLICE_DAYS,
+                    **stats,
+                }
+            )
+        return result
+
+    @staticmethod
+    def _mature_posts(posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Посты старше MATURE_AFTER_DAYS дней: их просмотры уже набраны."""
+        cutoff = datetime.now(timezone.utc) - timedelta(days=MATURE_AFTER_DAYS)
+        return [
+            post
+            for post in posts
+            if post.get("views") is not None
+            and post.get("date") is not None
+            and post["date"] <= cutoff
+        ]
+
+    def _build_period(
+        self,
+        posts: list[dict[str, Any]],
+        requested_days: int,
+        reached_limit: bool,
+    ) -> dict[str, Any]:
+        """Сводка «за период»: сколько постов, срезы, зрелая медиана, тренд."""
+        dates = [item["date"] for item in posts if item.get("date") is not None]
+        now = datetime.now(timezone.utc)
+        actual_days = requested_days
+        if dates:
+            oldest = min(dates)
+            actual_days = max(1, min(requested_days, round((now - oldest).total_seconds() / 86400)))
+        mature = self._mature_posts(posts)
+        mature_views = [post["views"] for post in mature]
+        slices = self._build_slices(posts)
+        return {
+            "requested_days": requested_days,
+            "actual_days": actual_days,
+            "mature_after_days": MATURE_AFTER_DAYS,
+            "mature_posts": len(mature),
+            "mature_median_views": round(statistics.median(mature_views)) if mature_views else None,
+            "mature_avg_views": round(statistics.fmean(mature_views)) if mature_views else None,
+            "slices": slices,
+            "truncated_by_limit": reached_limit,
+        }
 
     def _build_stats(
         self, posts: list[dict[str, Any]], subscribers: int | None, kind: str
