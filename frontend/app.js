@@ -56,8 +56,46 @@
     botCommands: $("botCommands"),
     notesCard: $("notesCard"),
     notesList: $("notesList"),
-    footerMeta: $("footerMeta")
+    footerMeta: $("footerMeta"),
+
+    // Навигация
+    tabs: $("tabs"),
+    bottomnav: $("bottomnav"),
+    viewHome: $("viewHome"),
+    viewCompare: $("viewCompare"),
+    viewCatalog: $("viewCatalog"),
+    viewProfile: $("viewProfile"),
+    catalogBackBtn: $("catalogBackBtn"),
+
+    // История проверок
+    historyBlock: $("historyBlock"),
+    historyList: $("historyList"),
+    historyEmpty: $("historyEmpty"),
+    historyClear: $("historyClear"),
+
+    // Сравнение
+    compareForm: $("compareForm"),
+    compareInput: $("compareInput"),
+    compareAddBtn: $("compareAddBtn"),
+    compareList: $("compareList"),
+    compareHint: $("compareHint"),
+    compareError: $("compareError"),
+    compareErrorTitle: $("compareErrorTitle"),
+    compareErrorText: $("compareErrorText"),
+    compareErrorClose: $("compareErrorClose"),
+
+    // Профиль
+    profileAvatar: $("profileAvatar"),
+    profileName: $("profileName"),
+    profileUsername: $("profileUsername"),
+    profileMeta: $("profileMeta"),
+    profileNote: $("profileNote"),
+    profileFooter: $("profileFooter"),
+    planWaitBtn: $("planWaitBtn")
   };
+
+  const history = window.ChjsHistory || null;
+  const COMPARE_LIMIT = 3;
 
   const API_PLACEHOLDER = "https://chjs-api.onrender.com";
 
@@ -66,8 +104,20 @@
     loading: false,
     current: null,
     lastQuery: "",
-    loadingTimer: null
+    loadingTimer: null,
+    tab: "home",
+    compare: [],
+    compareBusy: false
   };
+
+  const TABS = ["home", "compare", "catalog", "profile"];
+  const TAB_TITLES = {
+    home: "Главная",
+    compare: "Сравнение",
+    catalog: "Каталог",
+    profile: "Профиль"
+  };
+  const COMPARE_KEY = "chjs_compare_v1";
 
   const LOADING_STEPS = [
     "Подключаемся к Telegram…",
@@ -464,6 +514,7 @@
     renderAudience(data.chat_quality);
     renderBot(data.bot_info, data.entity);
     renderNotes(data);
+    rememberAnalysis(data);
 
     if (tg && tg.BackButton) {
       try {
@@ -887,6 +938,416 @@
   }
 
   /* ------------------------------------------------------------------ */
+  /* Вкладки и hash-роутинг                                             */
+  /* ------------------------------------------------------------------ */
+
+  function currentTabFromHash() {
+    const raw = String(window.location.hash || "").replace(/^#\/?/, "").split("?")[0];
+    return TABS.indexOf(raw) >= 0 ? raw : "home";
+  }
+
+  function switchTab(tab, options) {
+    const next = TABS.indexOf(tab) >= 0 ? tab : "home";
+    const prev = state.tab;
+    state.tab = next;
+
+    el.viewHome.hidden = next !== "home";
+    el.viewCompare.hidden = next !== "compare";
+    el.viewCatalog.hidden = next !== "catalog";
+    el.viewProfile.hidden = next !== "profile";
+
+    [el.tabs, el.bottomnav].forEach((nav) => {
+      if (!nav) return;
+      nav.querySelectorAll("[data-tab]").forEach((button) => {
+        const active = button.dataset.tab === next;
+        button.classList.toggle("is-active", active);
+        if (active) {
+          button.setAttribute("aria-current", "page");
+        } else {
+          button.removeAttribute("aria-current");
+        }
+      });
+    });
+
+    const withHash = !options || options.hash !== false;
+    if (withHash) {
+      const target = next === "home" ? "#/" : "#/" + next;
+      if (window.location.hash !== target) {
+        try {
+          window.history.replaceState(null, "", target);
+        } catch (_) {
+          window.location.hash = target;
+        }
+      }
+    }
+
+    if (next !== prev) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    if (next === "profile") updateProfile();
+    if (next === "compare") renderCompare();
+    if (next === "home") renderHistory();
+  }
+
+  function bindTabNavigation() {
+    [el.tabs, el.bottomnav].forEach((nav) => {
+      if (!nav) return;
+      nav.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-tab]");
+        if (!button) return;
+        haptic("light");
+        switchTab(button.dataset.tab);
+      });
+    });
+
+    if (el.catalogBackBtn) {
+      el.catalogBackBtn.addEventListener("click", () => switchTab("home"));
+    }
+
+    window.addEventListener("hashchange", () => {
+      const tab = currentTabFromHash();
+      if (tab !== state.tab) switchTab(tab, { hash: false });
+    });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* История проверок                                                   */
+  /* ------------------------------------------------------------------ */
+
+  function renderHistory() {
+    if (!el.historyBlock) return;
+    if (!history) {
+      el.historyBlock.hidden = true;
+      return;
+    }
+    const items = history.load();
+    el.historyBlock.hidden = items.length === 0;
+    if (el.historyEmpty) el.historyEmpty.hidden = items.length > 0;
+    if (!items.length) {
+      el.historyList.replaceChildren();
+      return;
+    }
+
+    el.historyList.replaceChildren(
+      ...items.map((item) => {
+        const li = elNew("li", "history__item");
+
+        const open = elNew("button", "history__open");
+        open.type = "button";
+        open.dataset.key = item.key;
+
+        const avatar = elNew("span", "history__avatar", initials(item.title));
+        avatar.style.background = avatarGradient(item.title || item.key);
+        open.append(avatar);
+
+        const body = elNew("span", "history__body");
+        body.append(elNew("span", "history__title", item.title));
+        const bits = [];
+        if (item.type_label && item.type !== "channel") bits.push(item.type_label);
+        if (item.subscribers != null) {
+          bits.push(compact(item.subscribers) + (item.type === "channel" ? " подписчиков" : " участников"));
+        }
+        if (item.avg_views != null) bits.push("охват " + compact(item.avg_views));
+        bits.push(relativeTime(item.saved_at));
+        body.append(elNew("span", "history__meta", bits.join(" · ")));
+        open.append(body);
+
+        if (item.risk_score != null) {
+          const tone = item.risk_score <= 29 ? "low" : item.risk_score <= 59 ? "medium" : "high";
+          open.append(elNew("span", "history__risk history__risk--" + tone, String(item.risk_score)));
+        }
+
+        const removeBtn = elNew("button", "history__remove");
+        removeBtn.type = "button";
+        removeBtn.dataset.remove = item.key;
+        removeBtn.setAttribute("aria-label", "Удалить " + item.title + " из истории");
+        removeBtn.innerHTML =
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+
+        li.append(open, removeBtn);
+        return li;
+      })
+    );
+  }
+
+  function bindHistory() {
+    if (!history || !el.historyList) return;
+
+    el.historyList.addEventListener("click", (event) => {
+      const removeBtn = event.target.closest("[data-remove]");
+      if (removeBtn) {
+        haptic("light");
+        history.remove(removeBtn.dataset.remove);
+        renderHistory();
+        return;
+      }
+      const openBtn = event.target.closest("[data-key]");
+      if (!openBtn) return;
+      const entry = history.load().find((item) => item.key === openBtn.dataset.key);
+      if (!entry) return;
+      switchTab("home");
+      el.input.value = entry.username ? "@" + entry.username : entry.input || entry.key;
+      el.clear.hidden = !el.input.value;
+      runAnalysis(el.input.value);
+    });
+
+    if (el.historyClear) {
+      el.historyClear.addEventListener("click", () => {
+        if (!el.historyList.children.length) return;
+        history.clear();
+        renderHistory();
+        haptic("success");
+      });
+    }
+  }
+
+  function rememberAnalysis(data) {
+    if (!history) return;
+    const entry = history.fromAnalysis(data);
+    if (!entry) return;
+    history.add(entry);
+    renderHistory();
+  }
+
+  function relativeTime(iso) {
+    const then = new Date(iso);
+    if (Number.isNaN(then.getTime())) return "";
+    const diff = Date.now() - then.getTime();
+    const min = Math.floor(diff / 60000);
+    if (min < 1) return "только что";
+    if (min < 60) return min + " мин назад";
+    const hours = Math.floor(min / 60);
+    if (hours < 24) return hours + " ч назад";
+    const days = Math.floor(hours / 24);
+    if (days === 1) return "вчера";
+    if (days < 7) return days + " дн назад";
+    return then.toLocaleDateString("ru-RU", { day: "numeric", month: "short" });
+  }
+
+  function avatarGradient(seed) {
+    const text = String(seed || "?");
+    let hash = 0;
+    for (let i = 0; i < text.length; i += 1) {
+      hash = (hash * 31 + text.charCodeAt(i)) % 360;
+    }
+    return "linear-gradient(140deg, hsl(" + hash + " 64% 52%), hsl(" + ((hash + 40) % 360) + " 70% 42%))";
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Сравнение каналов                                                  */
+  /* ------------------------------------------------------------------ */
+
+  function loadCompare() {
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem(COMPARE_KEY) || "[]");
+      state.compare = Array.isArray(parsed) ? parsed.slice(0, COMPARE_LIMIT) : [];
+    } catch (_) {
+      state.compare = [];
+    }
+  }
+
+  function saveCompare() {
+    try {
+      window.localStorage.setItem(COMPARE_KEY, JSON.stringify(state.compare.slice(0, COMPARE_LIMIT)));
+    } catch (_) {
+      /* приватный режим */
+    }
+  }
+
+  function compareEntry(data) {
+    const base = history ? history.fromAnalysis(data) : null;
+    if (!base) return null;
+    return {
+      key: base.key,
+      title: base.title,
+      username: base.username,
+      type: base.type,
+      type_label: base.type_label,
+      subscribers: base.subscribers,
+      avg_views: base.avg_views,
+      er_percent: base.er_percent,
+      risk_score: base.risk_score,
+      theme: base.theme,
+      added_at: new Date().toISOString()
+    };
+  }
+
+  function renderCompare() {
+    if (!el.compareList) return;
+    const items = state.compare;
+    if (el.compareHint) {
+      el.compareHint.hidden = items.length > 0;
+      el.compareHint.textContent =
+        items.length >= COMPARE_LIMIT
+          ? "Максимум " + COMPARE_LIMIT + " канала. Удалите один, чтобы добавить другой."
+          : "Пока пусто. Добавьте канал — он появится в списке.";
+    }
+
+    el.compareList.replaceChildren(
+      ...items.map((item, index) => {
+        const li = elNew("li", "compare__item");
+        li.append(elNew("span", "compare__index", String(index + 1)));
+
+        const body = elNew("div", "compare__body");
+        body.append(elNew("span", "compare__title", item.title));
+        const bits = [];
+        if (item.subscribers != null) {
+          bits.push(compact(item.subscribers) + (item.type === "channel" ? " подписчиков" : " участников"));
+        }
+        if (item.avg_views != null) bits.push("охват " + compact(item.avg_views));
+        if (item.risk_score != null) bits.push("риск " + item.risk_score);
+        body.append(elNew("span", "compare__meta", bits.length ? bits.join(" · ") : "нет данных"));
+        li.append(body);
+
+        const removeBtn = elNew("button", "compare__remove");
+        removeBtn.type = "button";
+        removeBtn.dataset.remove = item.key;
+        removeBtn.setAttribute("aria-label", "Убрать " + item.title + " из сравнения");
+        removeBtn.innerHTML =
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+        li.append(removeBtn);
+
+        return li;
+      })
+    );
+
+    if (el.compareAddBtn) {
+      el.compareAddBtn.disabled = state.compareBusy || items.length >= COMPARE_LIMIT;
+    }
+  }
+
+  function showCompareError(title, hint) {
+    if (!el.compareError) return;
+    el.compareErrorTitle.textContent = title;
+    el.compareErrorText.textContent = hint || "Попробуйте ещё раз.";
+    el.compareError.hidden = false;
+  }
+
+  function clearCompareError() {
+    if (el.compareError) el.compareError.hidden = true;
+  }
+
+  async function addToCompare(rawTarget) {
+    const target = (rawTarget || "").trim();
+    if (!target) {
+      showCompareError("Введите ссылку", "Например: @durov или https://t.me/telegram");
+      return;
+    }
+    if (state.compareBusy) return;
+    if (state.compare.length >= COMPARE_LIMIT) {
+      showCompareError("Уже " + COMPARE_LIMIT + " канала", "Удалите один из списка, чтобы добавить новый.");
+      return;
+    }
+
+    state.compareBusy = true;
+    clearCompareError();
+    if (el.compareAddBtn) {
+      el.compareAddBtn.disabled = true;
+      el.compareAddBtn.classList.add("is-loading");
+    }
+    haptic("light");
+
+    try {
+      const data = await analyze(target);
+      const entry = compareEntry(data);
+      if (!entry) throw new ApiError("Не удалось разобрать ответ", "Сервер вернул неожиданные данные.");
+      if (state.compare.some((item) => item.key === entry.key)) {
+        showCompareError("Канал уже добавлен", entry.title + " уже есть в списке.");
+      } else {
+        state.compare.push(entry);
+        saveCompare();
+        haptic("success");
+      }
+      if (history) {
+        const summary = history.fromAnalysis(data);
+        if (summary) {
+          history.add(summary);
+          renderHistory();
+        }
+      }
+    } catch (err) {
+      const title = err instanceof ApiError ? err.message : "Не удалось добавить канал";
+      showCompareError(title, err instanceof ApiError ? err.hint : "");
+      haptic("error");
+    } finally {
+      state.compareBusy = false;
+      if (el.compareAddBtn) el.compareAddBtn.classList.remove("is-loading");
+      renderCompare();
+    }
+  }
+
+  function bindCompare() {
+    if (!el.compareForm) return;
+
+    el.compareForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      addToCompare(el.compareInput.value);
+    });
+
+    el.compareList.addEventListener("click", (event) => {
+      const removeBtn = event.target.closest("[data-remove]");
+      if (!removeBtn) return;
+      haptic("light");
+      state.compare = state.compare.filter((item) => item.key !== removeBtn.dataset.remove);
+      saveCompare();
+      renderCompare();
+    });
+
+    if (el.compareErrorClose) {
+      el.compareErrorClose.addEventListener("click", clearCompareError);
+    }
+
+    loadCompare();
+    renderCompare();
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Профиль                                                            */
+  /* ------------------------------------------------------------------ */
+
+  function parseInitUser() {
+    if (!tg || !tg.initData) return null;
+    try {
+      const params = new URLSearchParams(tg.initData);
+      const raw = params.get("user");
+      if (!raw) return null;
+      return JSON.parse(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function updateProfile() {
+    if (!el.profileName) return;
+    const user = parseInitUser();
+    if (user) {
+      const name = [user.first_name, user.last_name].filter(Boolean).join(" ") || "Пользователь Telegram";
+      el.profileName.textContent = name;
+      el.profileUsername.textContent = user.username ? "@" + user.username : "id " + (user.id || "—");
+      el.profileAvatar.textContent = initials(user.first_name || name);
+      el.profileAvatar.style.background = avatarGradient(user.username || String(user.id || name));
+      el.profileAvatar.style.boxShadow = "none";
+
+      const meta = [];
+      meta.push(metaItem("Telegram ID", String(user.id || "—")));
+      if (user.language_code) meta.push(metaItem("Язык", String(user.language_code).toUpperCase()));
+      if (user.is_premium) meta.push(metaItem("Подписка", "Telegram Premium"));
+      el.profileMeta.replaceChildren(...meta);
+      el.profileNote.textContent =
+        "Данные берутся из подписи Telegram при открытии приложения. Сервер их не сохраняет.";
+    } else {
+      el.profileName.textContent = "Гость";
+      el.profileUsername.textContent = "—";
+      el.profileAvatar.textContent = "?";
+      el.profileAvatar.style.background = "linear-gradient(140deg, hsl(210 40% 55%), hsl(220 45% 45%))";
+      el.profileMeta.replaceChildren(metaItem("Режим", "Браузер"));
+      el.profileNote.textContent =
+        "Откройте приложение из бота в Telegram — тогда здесь появятся ваши данные.";
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
   /* Действия                                                           */
   /* ------------------------------------------------------------------ */
 
@@ -1074,6 +1535,15 @@
   function boot() {
     initTelegram();
     bindEvents();
+    bindTabNavigation();
+    bindHistory();
+    bindCompare();
+    updateProfile();
+    renderHistory();
+
+    if (el.planWaitBtn) {
+      el.planWaitBtn.addEventListener("click", () => showAlert("Платные тарифы появятся позже — сейчас всё бесплатно."));
+    }
 
     if (state.apiBase === null) {
       console.warn(
@@ -1083,13 +1553,19 @@
     } else {
       console.info("[Chjs] API:", state.apiBase || "тот же origin");
     }
+
     const params = new URLSearchParams(window.location.search);
     const preset = params.get("url");
     if (preset) {
       el.input.value = preset;
       el.clear.hidden = false;
+      switchTab("home");
       runAnalysis(preset);
+      return;
     }
+
+    // Восстанавливаемся на той вкладке, которая была открыта (или пришли по ссылке).
+    switchTab(currentTabFromHash(), { hash: false });
   }
 
   if (document.readyState === "loading") {
