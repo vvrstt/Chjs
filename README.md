@@ -13,7 +13,9 @@ MVP Mini App, который показывает охваты, вовлечён
 
 > **С чего начать:** пошаговая инструкция «запустить всё с нуля» —
 > **[docs/SETUP-RU.md](docs/SETUP-RU.md)**. Локальная разработка и отладка —
-> **[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)**. Ниже — краткая версия.
+> **[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)**. Интерфейс, вкладки и
+> рекламный калькулятор — **[docs/UI-RU.md](docs/UI-RU.md)**. Тематики и
+> CPM — **[docs/THEMES-RU.md](docs/THEMES-RU.md)**. Ниже — краткая версия.
 
 ---
 
@@ -24,6 +26,7 @@ Chjs/
 ├── backend/
 │   ├── main.py               # FastAPI: /health, /api/analyze, /webhook, статика
 │   ├── analyzer.py           # Telethon, сбор метрик, скоринг накрутки, TTLCache
+│   ├── themes.py             # тематика канала и рыночный CPM (27 категорий)
 │   ├── security.py           # HMAC-проверка initData, rate limit
 │   ├── config.py             # настройки из .env / переменных Render
 │   ├── bot.py                # aiogram: /start, /help, меню Mini App, вебхук

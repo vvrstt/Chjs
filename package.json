@@ -4,7 +4,8 @@
   "description": "Локальные инструменты разработки Chjs (не нужны для деплоя)",
   "scripts": {
     "check": "node --check frontend/app.js && node --check frontend/config.js && node --check frontend/history.js",
-    "test:ui": "node frontend/tests/hidden-check.cjs && node frontend/tests/nav-check.cjs && node frontend/tests/caps-check.cjs && node frontend/tests/period-check.cjs && node frontend/tests/ad-check.cjs"
+    "test:ui": "node frontend/tests/hidden-check.cjs && node frontend/tests/nav-check.cjs && node frontend/tests/caps-check.cjs && node frontend/tests/period-check.cjs && node frontend/tests/ad-check.cjs && node frontend/tests/compare-check.cjs",
+    "test:retry": "node frontend/tests/retry-check.cjs"
   },
   "devDependencies": {
     "jsdom": "^25.0.1"
