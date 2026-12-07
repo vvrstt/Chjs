@@ -201,3 +201,13 @@ def test_capabilities_shape_is_stable(kind):
     caps = _capabilities(kind)
     for key in ("has_subscribers", "has_views", "has_reactions", "has_er", "has_reach", "subscriber_label", "views_label"):
         assert key in caps
+
+
+def test_live_smoke_script_is_syntactically_valid():
+    """Скрипт живой проверки не должен ломаться от правок анализатора."""
+    import ast
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parents[2] / "scripts" / "smoke_live.py"
+    assert script.exists()
+    ast.parse(script.read_text(encoding="utf-8"))
