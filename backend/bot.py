@@ -87,6 +87,16 @@ BRAND_DESCRIPTION = (
     "Бесплатно — 3 проверки в неделю, с подпиской — без ограничений."
 )
 
+# Что Telegram реально хранит как имя бота. Заполняется при старте:
+# set_my_name может не сработать (лимит на частоту), тогда здесь останется
+# прежнее имя — и это будет видно в /api/config, а не только в логах.
+BRAND_STATE: dict[str, Any] = {
+    "expected_name": BRAND_NAME,
+    "actual_name": None,
+    "synced": None,
+    "error": None,
+}
+
 HELP_TEXT = (
     "<b>Как пользоваться</b>\n\n"
     "1. Откройте Mini App кнопкой ниже или меню слева.\n"
@@ -324,8 +334,25 @@ async def on_bot_startup(bot: Bot, webapp_url: str) -> None:
     try:
         await bot.set_my_name(name=BRAND_NAME)
         logger.info("Имя бота синхронизировано: %s", BRAND_NAME)
+        BRAND_STATE["error"] = None
     except Exception as exc:  # noqa: BLE001
         logger.warning("Не удалось сменить имя бота: %s", exc)
+        BRAND_STATE["error"] = str(exc)[:200]
+
+    # Сверяем то, что хранит Telegram, с тем, что мы хотим показывать.
+    try:
+        me = await bot.get_me()
+        actual = getattr(me, "first_name", None)
+        BRAND_STATE["actual_name"] = actual
+        BRAND_STATE["synced"] = actual == BRAND_NAME
+        if not BRAND_STATE["synced"]:
+            logger.warning(
+                "Имя бота в Telegram: %r, ожидалось %r — Telegram мог отложить смену",
+                actual,
+                BRAND_NAME,
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Не удалось прочитать имя бота: %s", exc)
 
     try:
         await bot.set_my_short_description(short_description=BRAND_SHORT)

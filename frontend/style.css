@@ -1964,6 +1964,18 @@ button {
   opacity: 0.85;
 }
 
+/* Имя бота в Telegram разошлось с брендом — это надо не «заметить»,
+   а починить, поэтому подсказка заметная, но не кричит. */
+.brand__botname--warn {
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-size: 12px;
+  line-height: 1.4;
+  opacity: 1;
+}
+
 /* Журнал закупок */
 .deals__intro {
   margin: 0 0 14px;

@@ -1893,18 +1893,26 @@
     }
   }
 
+  // Имя бота = заголовок Mini App. Telegram показывает в шапке имя из
+  // BotFather, а не <title> страницы, поэтому расхождение («Ad Ways» снаружи,
+  // «Chjs» внутри) замечает только пользователь. Если Telegram отдаёт
+  // bot_name и оно не совпало с брендом — говорим об этом прямо и подсказываем,
+  // где менять.
+  const BRAND_TITLE = "Chjs";
+
   function renderBotName() {
     if (!el.botNameHint) return;
-    // Telegram.WebApp 8.0+ отдаёт имя бота: в шапке Mini App пользователь
-    // видит именно его, а не <title>. Показываем, если оно расходится
-    // с брендом — это сразу заметно владельцу, а не только закупщику.
-    const botName = (tg && (tg.initDataUnsafe || {}).bot_name) || "";
-    if (!botName) {
+    const botName = ((tg && tg.initDataUnsafe && tg.initDataUnsafe.bot_name) || "").trim();
+    if (!botName || botName.indexOf(BRAND_TITLE) === 0) {
       el.botNameHint.hidden = true;
+      el.botNameHint.textContent = "";
       return;
     }
     el.botNameHint.hidden = false;
-    el.botNameHint.textContent = "Бот: " + botName;
+    el.botNameHint.classList.add("brand__botname--warn");
+    el.botNameHint.textContent =
+      "В шапке видно «" + botName + "» — это имя бота из BotFather, а не заголовок страницы. " +
+      "Меняется там же: /setname → «" + BRAND_TITLE + " — проверка каналов».";
   }
 
   function updateProfile() {
