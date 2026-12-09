@@ -47,6 +47,10 @@ from telethon.tl.types import (
 )
 
 try:  # поддержка и пакетного импорта (backend.analyzer), и плоского (analyzer)
+    from .traffic import analyze_ad_load, build_trend, cpc_benchmark, merge_into_ad
+except ImportError:  # pragma: no cover - зависит от способа запуска
+    from traffic import analyze_ad_load, build_trend, cpc_benchmark, merge_into_ad
+try:  # поддержка и пакетного импорта (backend.analyzer), и плоского (analyzer)
     from .themes import auto_ctr, classify as classify_theme
 except ImportError:  # pragma: no cover - зависит от способа запуска
     from themes import auto_ctr, classify as classify_theme
@@ -1221,6 +1225,12 @@ class TelegramAnalyzer:
 
         theme = self._build_theme(entity_payload, posts)
         ad = self._build_ad(theme=theme, period=period, subscribers=subscribers) if kind == "channel" else None
+        # Рекламная загрузка и охват именно рекламных постов: закупщику
+        # важнее «сколько даст реклама», чем медиана по всему каналу.
+        ad_load = analyze_ad_load(posts) if kind == "channel" else None
+        if ad is not None and ad_load is not None:
+            ad = merge_into_ad(ad, ad_load)
+        period["trend"] = build_trend(period.get("slices") or [])
         if theme.get("label") is None and posts:
             notes.append(
                 "Тематику определить не удалось: посты не дали явных совпадений. "
@@ -1741,6 +1751,9 @@ class TelegramAnalyzer:
         clicks = int(round(reach * ctr["percent"] / 100))
         ctr["clicks"] = clicks
         ctr["cpc"] = round(reach * mid / 1000 / clicks, 1) if clicks else None
+        # Цена перехода против ориентира по нише: закупщик сравнивает
+        # именно её, а не только CPM.
+        cpc_market = cpc_benchmark((theme or {}).get("code"), mid, ctr["percent"])
 
         return {
             "reach_estimate": int(reach),
@@ -1754,6 +1767,7 @@ class TelegramAnalyzer:
             "reach_per_1000_subscribers": cpm_actual,
             "revenue_per_1000_views": round(mid / 1000, 2),
             "ctr": ctr,
+            "cpc_market": cpc_market,
             "disclaimer": (
                 "Ориентир для торга, а не приговор: цена зависит от формата, "
                 "нативности, эксклюзивности и сезона. Просмотры ≠ уникальные люди. "

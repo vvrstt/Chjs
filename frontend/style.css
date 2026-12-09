@@ -1957,6 +1957,133 @@ button {
   color: hsl(2 75% 58%);
 }
 
+/* Реклама в канале: доля и просадка охвата */
+.adload {
+  margin: 14px 0 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--tg-secondary-bg);
+  border: 1px solid var(--tg-section-separator);
+}
+
+.adload__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.adload__title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.adload__level {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--tg-section-separator);
+  color: var(--tg-hint);
+}
+
+.adload__level--low {
+  background: hsl(145 60% 45% / 0.16);
+  color: hsl(145 60% 34%);
+}
+
+.adload__level--medium {
+  background: hsl(38 90% 55% / 0.18);
+  color: hsl(32 85% 36%);
+}
+
+.adload__level--high {
+  background: hsl(2 75% 58% / 0.16);
+  color: hsl(2 70% 44%);
+}
+
+.adload__bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--tg-section-separator);
+  overflow: hidden;
+}
+
+.adload__bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  transition: width 0.3s ease;
+}
+
+.adload__bar-fill--low { background: hsl(145 60% 45%); }
+.adload__bar-fill--medium { background: hsl(38 90% 55%); }
+.adload__bar-fill--high { background: hsl(2 75% 58%); }
+.adload__bar-fill--unknown { background: var(--tg-hint); }
+
+.adload__compare {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.adload__cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.adload__cell-label {
+  color: var(--tg-hint);
+  font-size: 11px;
+}
+
+.adload__cell-value {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.adload__cell-value--bad { color: hsl(2 72% 50%); }
+.adload__cell-value--ok { color: hsl(145 60% 36%); }
+
+.adload__text {
+  margin: 10px 0 0;
+  color: var(--tg-hint);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* Тренд охвата */
+.period__trend {
+  margin: 8px 0 0;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  font-weight: 600;
+  background: var(--tg-secondary-bg);
+}
+
+.period__trend--falling {
+  color: hsl(2 72% 50%);
+  background: hsl(2 75% 58% / 0.12);
+}
+
+.period__trend--growing {
+  color: hsl(145 60% 36%);
+  background: hsl(145 60% 45% / 0.14);
+}
+
+.period__trend--flat {
+  color: var(--tg-hint);
+}
+
+.hero__actions {
+  flex-wrap: wrap;
+}
+
 /* Витрина тарифов за звёзды */
 .plan__plans {
   margin: 0 0 16px;
