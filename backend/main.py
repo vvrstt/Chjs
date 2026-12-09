@@ -23,9 +23,9 @@ try:  # запуск и как пакет (uvicorn backend.main:app), и из ba
 except ImportError:  # pragma: no cover
     from analyzer import AnalyzerError, InvalidTargetError, TelegramAnalyzer, normalize_target
 try:  # запуск и как пакет (uvicorn backend.main:app), и из backend/
-    from .bot import build_dispatcher, create_bot, on_bot_startup, register_webhook
+    from .bot import BRAND_STATE, build_dispatcher, create_bot, on_bot_startup, register_webhook
 except ImportError:  # pragma: no cover
-    from bot import build_dispatcher, create_bot, on_bot_startup, register_webhook
+    from bot import BRAND_STATE, build_dispatcher, create_bot, on_bot_startup, register_webhook
 try:  # запуск и как пакет (uvicorn backend.main:app), и из backend/
     from .config import FRONTEND_DIR, Settings, configure_logging
 except ImportError:  # pragma: no cover
@@ -392,6 +392,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "premium_unlimited": True,
                 "stars": {"month": 100, "currency": "XTR", "enabled": True},
             },
+            # Имя бота = заголовок Mini App. Отдаём фактическое значение,
+            # чтобы расхождение было видно без доступа к логам Render.
+            "brand": dict(BRAND_STATE),
         }
 
     # -- анализ ------------------------------------------------------------

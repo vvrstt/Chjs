@@ -4,7 +4,7 @@
   "description": "Локальные инструменты разработки Chjs (не нужны для деплоя)",
   "scripts": {
     "check": "node --check frontend/app.js && node --check frontend/config.js && node --check frontend/history.js && node --check frontend/deals.js",
-    "test:ui": "node frontend/tests/hidden-check.cjs && node frontend/tests/nav-check.cjs && node frontend/tests/caps-check.cjs && node frontend/tests/period-check.cjs && node frontend/tests/ad-check.cjs && node frontend/tests/compare-check.cjs && node frontend/tests/subscription-check.cjs && node frontend/tests/adload-check.cjs && node frontend/tests/batch-check.cjs && node frontend/tests/deals-check.cjs",
+    "test:ui": "node frontend/tests/hidden-check.cjs && node frontend/tests/nav-check.cjs && node frontend/tests/caps-check.cjs && node frontend/tests/period-check.cjs && node frontend/tests/ad-check.cjs && node frontend/tests/compare-check.cjs && node frontend/tests/subscription-check.cjs && node frontend/tests/adload-check.cjs && node frontend/tests/batch-check.cjs && node frontend/tests/deals-check.cjs && node frontend/tests/botname-check.cjs",
     "test:retry": "node frontend/tests/retry-check.cjs",
     "test:live": "python3 scripts/smoke_live.py"
   },
