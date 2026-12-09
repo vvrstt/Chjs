@@ -76,6 +76,38 @@
     adLoadText: $("adLoadText"),
     periodTrend: $("periodTrend"),
     csvBtn: $("csvBtn"),
+    batchBlock: $("batchBlock"),
+    batchToggle: $("batchToggle"),
+    batchBody: $("batchBody"),
+    batchInput: $("batchInput"),
+    batchCount: $("batchCount"),
+    batchRunBtn: $("batchRunBtn"),
+    batchProgress: $("batchProgress"),
+    batchProgressFill: $("batchProgressFill"),
+    batchProgressText: $("batchProgressText"),
+    batchNote: $("batchNote"),
+    batchResults: $("batchResults"),
+    batchSummary: $("batchSummary"),
+    batchTable: $("batchTable"),
+    batchCsvBtn: $("batchCsvBtn"),
+    dealsCard: $("dealsCard"),
+    dealsBadge: $("dealsBadge"),
+    dealsSummary: $("dealsSummary"),
+    dealsSpent: $("dealsSpent"),
+    dealsEarned: $("dealsEarned"),
+    dealsRoi: $("dealsRoi"),
+    dealsAvgCpm: $("dealsAvgCpm"),
+    dealForm: $("dealForm"),
+    dealChannel: $("dealChannel"),
+    dealDate: $("dealDate"),
+    dealPrice: $("dealPrice"),
+    dealViews: $("dealViews"),
+    dealConversions: $("dealConversions"),
+    dealRevenue: $("dealRevenue"),
+    dealSubmit: $("dealSubmit"),
+    dealsClearBtn: $("dealsClearBtn"),
+    dealsNote: $("dealsNote"),
+    dealsList: $("dealsList"),
     potVerdict: $("potVerdict"),
     potDisclaimer: $("potDisclaimer"),
     periodCard: $("periodCard"),
@@ -151,7 +183,9 @@
     compareBusy: false,
     currency: "RUB",
     subscription: null,
-    plans: null
+    plans: null,
+    batch: null,
+    batchBusy: false,
   };
 
   // Курсы — грубые ориентиры, чтобы пересчитать валюту. Обновляются вручную
@@ -1888,6 +1922,454 @@
   }
 
   /* ------------------------------------------------------------------ */
+  /* Журнал закупок: личная CRM в localStorage                          */
+  /* ------------------------------------------------------------------ */
+
+  function dealsStore() {
+    return window.ChjsDeals || null;
+  }
+
+  function setDealsNote(text, tone) {
+    if (!el.dealsNote) return;
+    el.dealsNote.textContent = text || "";
+    el.dealsNote.className = "deals__note" + (tone ? " is-" + tone : "");
+  }
+
+  function renderDeals() {
+    const store = dealsStore();
+    if (!store || !el.dealsList) return;
+
+    const items = store.read();
+    el.dealsBadge.textContent = items.length + " " + plural(items.length, ["сделка", "сделки", "сделок"]);
+    el.dealsClearBtn.hidden = items.length === 0;
+
+    if (!items.length) {
+      el.dealsSummary.hidden = true;
+      el.dealsList.replaceChildren(
+        elNew("p", "deals__empty", "Пока пусто. Внесите первое размещение — и сервис будет напоминать, что было в прошлый раз.")
+      );
+      return;
+    }
+
+    const totals = store.summary(items);
+    el.dealsSummary.hidden = false;
+    el.dealsSpent.textContent = num(totals.spent) + " ₽";
+    el.dealsEarned.textContent = num(totals.earned) + " ₽";
+    el.dealsRoi.textContent = totals.roi == null ? "—" : (totals.roi > 0 ? "+" : "") + totals.roi + "%";
+    el.dealsRoi.className = totals.roi == null ? "" : totals.roi >= 0 ? "deals__good" : "deals__bad";
+    const cpmValues = items
+      .map((deal) => store.economics(deal).cpm)
+      .filter((value) => value != null);
+    el.dealsAvgCpm.textContent = cpmValues.length
+      ? num(Math.round(cpmValues.reduce((sum, v) => sum + v, 0) / cpmValues.length)) + " ₽"
+      : "—";
+
+    const rows = items.map((deal) => {
+      const eco = store.economics(deal);
+      const row = elNew("div", "deals__item");
+
+      const head = elNew("div", "deals__item-head");
+      head.append(elNew("strong", "deals__item-title", deal.title || deal.key));
+      const statusText = eco.status === "profitable" ? "окупилось" : eco.status === "loss" ? "убыток" : "без выручки";
+      head.append(
+        elNew(
+          "span",
+          "deals__item-status deals__item-status--" + eco.status,
+          statusText
+        )
+      );
+      row.append(head);
+
+      const meta = [];
+      if (deal.price_rub) meta.push("заплатили " + num(deal.price_rub) + " ₽");
+      if (deal.views) meta.push("охват " + compact(deal.views));
+      if (eco.cpm != null) meta.push("CPM факт " + num(Math.round(eco.cpm)) + " ₽");
+      if (deal.conversions) meta.push("переходов " + num(deal.conversions));
+      if (eco.cpc != null) meta.push("CPC " + num(eco.cpc) + " ₽");
+      if (eco.profit != null) meta.push("прибыль " + (eco.profit >= 0 ? "+" : "") + num(eco.profit) + " ₽");
+      if (eco.roi != null) meta.push("ROI " + (eco.roi > 0 ? "+" : "") + eco.roi + "%");
+      row.append(elNew("p", "deals__item-meta", meta.join(" · ") || "нет данных"));
+
+      if (deal.published_at || deal.note) {
+        row.append(
+          elNew("p", "deals__item-sub", [deal.published_at, deal.note].filter(Boolean).join(" · "))
+        );
+      }
+
+      const actions = elNew("div", "deals__item-actions");
+      const repeat = elNew("button", "deals__link", "Проверить канал");
+      repeat.type = "button";
+      repeat.addEventListener("click", () => {
+        // Удобный переход: из журнала сразу в анализ этого канала.
+        switchTab("home");
+        const input = el.input;
+        if (input) {
+          input.value = deal.key;
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        if (el.form) {
+          el.form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+        }
+      });
+      actions.append(repeat);
+
+      const del = elNew("button", "deals__link deals__link--bad", "Удалить");
+      del.type = "button";
+      del.addEventListener("click", () => {
+        store.remove(deal.id);
+        renderDeals();
+        setDealsNote("Сделка удалена.", null);
+      });
+      actions.append(del);
+      row.append(actions);
+      return row;
+    });
+
+    el.dealsList.replaceChildren(...rows);
+  }
+
+  function submitDeal(event) {
+    if (event) event.preventDefault();
+    const store = dealsStore();
+    if (!store) return;
+
+    const channel = (el.dealChannel.value || "").trim();
+    const price = Number(el.dealPrice.value);
+    if (!channel) {
+      setDealsNote("Укажите канал — @username или ссылку.", "bad");
+      el.dealChannel.focus();
+      return;
+    }
+    if (!price || price <= 0) {
+      setDealsNote("Укажите, сколько заплатили за размещение.", "bad");
+      el.dealPrice.focus();
+      return;
+    }
+
+    const record = store.add({
+      key: channel,
+      title: channel.replace(/^https?:\/\/t\.me\//, "").replace(/^@/, ""),
+      price_rub: price,
+      views: Number(el.dealViews.value) || null,
+      conversions: Number(el.dealConversions.value) || null,
+      revenue_rub: Number(el.dealRevenue.value) || null,
+      published_at: el.dealDate.value || new Date().toISOString().slice(0, 10)
+    });
+
+    if (!record) {
+      setDealsNote("Не удалось сохранить сделку.", "bad");
+      return;
+    }
+
+    el.dealForm.reset();
+    el.dealDate.value = new Date().toISOString().slice(0, 10);
+    renderDeals();
+    const eco = store.economics(record);
+    setDealsNote(
+      eco.cpm != null
+        ? "Сделка сохранена: CPM факт " + num(Math.round(eco.cpm)) + " ₽."
+        : "Сделка сохранена.",
+      "ok"
+    );
+    haptic("success");
+  }
+
+  function bindDeals() {
+    if (!el.dealsCard) return;
+    if (el.dealDate && !el.dealDate.value) {
+      el.dealDate.value = new Date().toISOString().slice(0, 10);
+    }
+    if (el.dealForm) el.dealForm.addEventListener("submit", submitDeal);
+    if (el.dealsClearBtn) {
+      el.dealsClearBtn.addEventListener("click", () => {
+        const store = dealsStore();
+        if (!store) return;
+        store.clear();
+        renderDeals();
+        setDealsNote("Журнал очищен.", null);
+      });
+    }
+    renderDeals();
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Пакетная проверка: до 25 каналов одной пачкой                      */
+  /* ------------------------------------------------------------------ */
+
+  const BATCH_LIMIT = 25;
+
+  function parseBatchInput(raw) {
+    // Разделители — любые: запятая, точка с запятой, перевод строки, пробел.
+    const parts = String(raw || "")
+      .split(/[\s,;]+/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    const seen = new Set();
+    const unique = [];
+    for (const item of parts) {
+      const key = item.toLowerCase().replace(/^@/, "").replace(/^https?:\/\/t\.me\//, "").replace(/^t\.me\//, "");
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      unique.push(item);
+    }
+    return unique.slice(0, BATCH_LIMIT);
+  }
+
+  function updateBatchCount() {
+    if (!el.batchCount || !el.batchInput) return;
+    const items = parseBatchInput(el.batchInput.value);
+    const total = String(el.batchInput.value || "").trim()
+      ? String(el.batchInput.value).split(/[\s,;]+/).filter(Boolean).length
+      : 0;
+    let text = items.length + " " + plural(items.length, ["канал", "канала", "каналов"]);
+    if (total > items.length) text += " (дубликаты убраны)";
+    if (total > BATCH_LIMIT) text += " · больше " + BATCH_LIMIT + " не берём";
+    el.batchCount.textContent = text;
+    el.batchCount.className = "batch__count" + (items.length > BATCH_LIMIT ? " is-over" : "");
+  }
+
+  function setBatchProgress(done, total) {
+    if (!el.batchProgress) return;
+    el.batchProgress.hidden = false;
+    const percent = total ? Math.round((done / total) * 100) : 0;
+    el.batchProgressFill.style.width = percent + "%";
+    el.batchProgressText.textContent = "Проверено " + done + " из " + total + " · " + percent + "%";
+  }
+
+  async function runBatch() {
+    if (!el.batchInput || state.batchBusy) return;
+    const items = parseBatchInput(el.batchInput.value);
+
+    clearBatchNote();
+    if (!items.length) {
+      setBatchNote("Добавьте хотя бы один канал.", "bad");
+      el.batchInput.focus();
+      return;
+    }
+    if (!tg || !tg.initData) {
+      setBatchNote("Пакетная проверка работает внутри Telegram — откройте приложение из бота.", "bad");
+      return;
+    }
+
+    const plan = state.subscription;
+    if (plan && !plan.is_premium) {
+      const left = Number(plan.left || 0);
+      if (left < items.length) {
+        setBatchNote(
+          "Пакетная проверка тратит квоту за каждый канал: осталось " + left + ", а каналов " + items.length + ". " +
+            "Сократите список или оформите подписку в профиле.",
+          "bad"
+        );
+        return;
+      }
+    }
+
+    state.batchBusy = true;
+    el.batchRunBtn.disabled = true;
+    el.batchRunBtn.classList.add("is-loading");
+    if (el.batchResults) el.batchResults.hidden = true;
+    setBatchProgress(0, items.length);
+    let fakeTimer = null;
+
+    try {
+      // Реальный прогресс по пачке сервер отдаёт только в конце (это один
+      // запрос), поэтому показываем оценку: первый канал поднимает контейнер,
+      // остальные идут по ~3 секунды с паузами.
+      let fakeDone = 0;
+      fakeTimer = setInterval(() => {
+        fakeDone = Math.min(items.length - 1, fakeDone + 1);
+        if (!state.batchBusy) return;
+        setBatchProgress(fakeDone, items.length);
+      }, 3600);
+
+      const response = await window.fetch(state.apiBase + "/api/batch", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Telegram-Init-Data": tg.initData
+        },
+        body: JSON.stringify({ urls: items, init_data: tg.initData })
+      });
+      const payload = await response.json();
+
+      if (!payload || !payload.ok) {
+        const error = (payload && payload.error) || {};
+        if (error.subscription) applySubscription(error.subscription);
+        setBatchNote(error.message || "Не удалось проверить пачку.", "bad");
+        if (el.batchProgress) el.batchProgress.hidden = true;
+        return;
+      }
+
+      if (payload.subscription) applySubscription(payload.subscription);
+      state.batch = payload.results || [];
+      setBatchProgress(items.length, items.length);
+      renderBatchResults(payload);
+      haptic("success");
+    } catch (_) {
+      setBatchNote("Сервер не ответил. Проверка могла не начаться — попробуйте ещё раз.", "bad");
+      if (el.batchProgress) el.batchProgress.hidden = true;
+    } finally {
+      clearInterval(fakeTimer);
+      state.batchBusy = false;
+      el.batchRunBtn.disabled = false;
+      el.batchRunBtn.classList.remove("is-loading");
+    }
+  }
+
+  function setBatchNote(text, tone) {
+    if (!el.batchNote) return;
+    el.batchNote.textContent = text || "";
+    el.batchNote.className = "batch__note" + (tone ? " is-" + tone : "");
+  }
+
+  function clearBatchNote() {
+    setBatchNote("", null);
+    if (el.batchProgress) el.batchProgress.hidden = true;
+  }
+
+  function renderBatchResults(payload) {
+    if (!el.batchResults || !el.batchTable) return;
+    const rows = payload.results || [];
+    if (!rows.length) {
+      el.batchResults.hidden = true;
+      return;
+    }
+    el.batchResults.hidden = false;
+
+    const okCount = payload.ok_count || 0;
+    const failed = payload.failed_count || 0;
+    el.batchSummary.textContent =
+      "Готово: " + okCount + " из " + rows.length + (failed ? " · ошибок " + failed : "");
+
+    const head = ["Канал", "Охват", "Цена поста", "Реклама", "CPC", "Риск", "Тренд"];
+    const thead = elNew("thead");
+    const headRow = elNew("tr");
+    head.forEach((label) => {
+      const th = elNew("th", "", label);
+      headRow.append(th);
+    });
+    thead.append(headRow);
+
+    const tbody = elNew("tbody");
+    rows.forEach((row) => {
+      const tr = elNew("tr");
+      if (!row.ok) {
+        tr.className = "is-error";
+        const td = elNew("td", "", row.input || "—");
+        td.colSpan = head.length;
+        const err = (row.error || {});
+        td.append(elNew("span", "batch__error", " — " + (err.message || "ошибка")));
+        tr.append(td);
+        tbody.append(tr);
+        return;
+      }
+      const d = row.data || {};
+      const price = d.price || {};
+      const risk = d.risk_score;
+      const cells = [
+        { text: d.title || d.input || "—", cls: "batch__cell-name" },
+        { text: d.median_views != null ? compact(d.median_views) : "—" },
+        { text: price.mid != null ? num(price.mid) + " ₽" : "—", cls: "batch__cell-price" },
+        {
+          text: d.ad_share_percent != null ? Math.round(d.ad_share_percent) + "%" : "—",
+          cls: d.ad_share_percent >= 35 ? "batch__cell-bad" : d.ad_share_percent >= 20 ? "batch__cell-warn" : ""
+        },
+        { text: d.cpc != null ? num(d.cpc) + " ₽" : "—" },
+        {
+          text: risk != null ? risk + "/100" : "—",
+          cls: risk >= 60 ? "batch__cell-bad" : risk >= 30 ? "batch__cell-warn" : "batch__cell-ok"
+        },
+        {
+          text: d.trend_percent != null ? (d.trend_percent > 0 ? "+" : "") + Math.round(d.trend_percent) + "%" : "—",
+          cls: d.trend_percent != null && d.trend_percent <= -15 ? "batch__cell-bad" : ""
+        }
+      ];
+      cells.forEach((cell) => {
+        const td = elNew("td", cell.cls || "", cell.text);
+        tr.append(td);
+      });
+      tbody.append(tr);
+    });
+
+    el.batchTable.replaceChildren(thead, tbody);
+  }
+
+  function downloadBatchCsv() {
+    const rows = state.batch;
+    if (!rows || !rows.length) return;
+    const headers = ["Канал", "Ссылка", "Охват", "Цена mid", "CPM mid", "Реклама %", "Просадка %", "CTR %", "CPC ₽", "Риск", "Тематика", "Тренд %"];
+    const lines = [headers.map(csvCell).join(";")];
+    rows.forEach((row) => {
+      if (!row.ok) {
+        const d = row.data || {};
+        lines.push([row.input || "", "", "", "", "", "", "", "", "", "", "", ""].map(csvCell).join(";"));
+        return;
+      }
+      const d = row.data || {};
+      const price = d.price || {};
+      const cpm = d.cpm || {};
+      lines.push(
+        [
+          d.title || "",
+          d.username ? "@" + d.username : d.input || "",
+          d.median_views ?? "",
+          price.mid ?? "",
+          cpm.mid ?? "",
+          d.ad_share_percent ?? "",
+          d.ad_drop_percent ?? "",
+          d.ctr_percent ?? "",
+          d.cpc ?? "",
+          d.risk_score ?? "",
+          d.theme || "",
+          d.trend_percent ?? ""
+        ]
+          .map(csvCell)
+          .join(";")
+      );
+    });
+
+    const csv = "\ufeff" + lines.join("\r\n");
+    try {
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "chjs-batch-" + new Date().toISOString().slice(0, 10) + ".csv";
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      haptic("success");
+    } catch (_) {
+      showAlert(csv.replace(/^\ufeff/, ""));
+    }
+  }
+
+  function toggleBatch(force) {
+    if (!el.batchBody || !el.batchToggle) return;
+    const open = force != null ? force : el.batchBody.hidden;
+    el.batchBody.hidden = !open;
+    el.batchToggle.setAttribute("aria-expanded", open ? "true" : "false");
+    if (el.batchBlock) el.batchBlock.classList.toggle("is-open", open);
+    if (open) {
+      setTimeout(() => el.batchInput && el.batchInput.focus(), 60);
+    }
+  }
+
+  function bindBatch() {
+    if (!el.batchBlock) return;
+    if (el.batchToggle) {
+      el.batchToggle.addEventListener("click", () => toggleBatch());
+    }
+    if (el.batchInput) {
+      el.batchInput.addEventListener("input", updateBatchCount);
+      updateBatchCount();
+    }
+    if (el.batchRunBtn) el.batchRunBtn.addEventListener("click", runBatch);
+    if (el.batchCsvBtn) el.batchCsvBtn.addEventListener("click", downloadBatchCsv);
+  }
+
+  /* ------------------------------------------------------------------ */
   /* Подписка: 3 анализа в неделю или премиум по промокоду              */
   /* ------------------------------------------------------------------ */
 
@@ -1895,6 +2377,12 @@
     if (!sub) return;
     state.subscription = sub;
     renderSubscription(sub);
+    // Тарифы могли отрисоваться раньше, чем пришла подписка.
+    if (sub.is_premium && el.planPlans) {
+      el.planPlans.hidden = true;
+    } else if (!sub.is_premium && state.plans && el.planPlans) {
+      renderPlans(state.plans);
+    }
   }
 
   function renderSubscription(sub) {
@@ -1956,6 +2444,12 @@
 
   function renderPlans(plans) {
     if (!el.planPlans || !el.planPlansList) return;
+    // Премиуму витрина не нужна: гонка «подписка загрузилась раньше тарифов»
+    // иначе показывала бы кнопки покупки активному подписчику.
+    if (state.subscription && state.subscription.is_premium) {
+      el.planPlans.hidden = true;
+      return;
+    }
     const canBuy = !tg || !tg.initData ? false : true;
     el.planPlans.hidden = false;
 
@@ -2426,6 +2920,8 @@
     bindSubscription();
     bindPlans();
     bindCsv();
+    bindBatch();
+    bindDeals();
     loadSubscription();
     loadPlans();
     syncAdControls();

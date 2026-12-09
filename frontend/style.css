@@ -1957,6 +1957,432 @@ button {
   color: hsl(2 75% 58%);
 }
 
+/* Журнал закупок */
+.deals__intro {
+  margin: 0 0 14px;
+  color: var(--tg-hint);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.deals__summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 16px;
+  padding: 12px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--tg-secondary-bg);
+}
+
+.deals__stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  text-align: center;
+}
+
+.deals__stat span {
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.deals__stat small {
+  color: var(--tg-hint);
+  font-size: 10.5px;
+}
+
+.deals__good { color: hsl(145 60% 36%); }
+.deals__bad { color: hsl(2 72% 50%); }
+
+.deals__form {
+  margin-bottom: 6px;
+}
+
+.deals__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.deals__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.deals__label {
+  color: var(--tg-hint);
+  font-size: 11px;
+}
+
+.deals__input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--tg-section-separator);
+  background: var(--tg-secondary-bg);
+  color: var(--tg-text);
+  font: inherit;
+  font-size: 13.5px;
+}
+
+.deals__input:focus {
+  outline: none;
+  border-color: var(--tg-link);
+}
+
+.deals__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.deals__actions .btn {
+  width: auto;
+  flex: 1 1 auto;
+}
+
+.deals__actions .btn--sm {
+  flex: 0 0 auto;
+}
+
+.deals__note {
+  margin: 8px 0 0;
+  min-height: 16px;
+  color: var(--tg-hint);
+  font-size: 12px;
+}
+
+.deals__note.is-ok { color: hsl(145 60% 36%); }
+.deals__note.is-bad { color: hsl(2 72% 50%); }
+
+.deals__list {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.deals__empty {
+  margin: 0;
+  padding: 14px;
+  border-radius: var(--radius-sm);
+  background: var(--tg-secondary-bg);
+  color: var(--tg-hint);
+  font-size: 12.5px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.deals__item {
+  padding: 11px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--tg-section-separator);
+  background: var(--tg-secondary-bg);
+}
+
+.deals__item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.deals__item-title {
+  font-size: 13.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deals__item-status {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: var(--tg-section-separator);
+  color: var(--tg-hint);
+}
+
+.deals__item-status--profitable {
+  background: hsl(145 60% 45% / 0.16);
+  color: hsl(145 60% 32%);
+}
+
+.deals__item-status--loss {
+  background: hsl(2 75% 58% / 0.16);
+  color: hsl(2 70% 42%);
+}
+
+.deals__item-meta {
+  margin: 6px 0 0;
+  color: var(--tg-text);
+  font-size: 12px;
+  line-height: 1.5;
+  opacity: 0.9;
+}
+
+.deals__item-sub {
+  margin: 4px 0 0;
+  color: var(--tg-hint);
+  font-size: 11.5px;
+}
+
+.deals__item-actions {
+  display: flex;
+  gap: 14px;
+  margin-top: 8px;
+}
+
+.deals__link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--tg-link);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.deals__link--bad {
+  color: hsl(2 72% 50%);
+}
+
+@media (max-width: 360px) {
+  .deals__summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Пакетная проверка */
+.batch {
+  margin: 0 0 16px;
+  border-radius: var(--radius);
+  border: 1px solid var(--tg-section-separator);
+  background: var(--tg-secondary-bg);
+  overflow: hidden;
+}
+
+.batch__toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 13px 14px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.batch__toggle-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.batch__toggle-text strong {
+  font-size: 14px;
+}
+
+.batch__toggle-text small {
+  color: var(--tg-hint);
+  font-size: 11.5px;
+}
+
+.batch__chevron {
+  flex: 0 0 auto;
+  font-size: 20px;
+  line-height: 1;
+  color: var(--tg-hint);
+  transition: transform 0.2s ease;
+}
+
+.batch.is-open .batch__chevron {
+  transform: rotate(90deg);
+}
+
+.batch__body {
+  padding: 0 14px 14px;
+}
+
+.batch__input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--tg-section-separator);
+  background: var(--tg-bg);
+  color: var(--tg-text);
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.5;
+  resize: vertical;
+  min-height: 84px;
+}
+
+.batch__input:focus {
+  outline: none;
+  border-color: var(--tg-link);
+}
+
+.batch__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.batch__count {
+  color: var(--tg-hint);
+  font-size: 12px;
+}
+
+.batch__count.is-over {
+  color: hsl(2 72% 50%);
+  font-weight: 600;
+}
+
+.batch__actions .btn {
+  width: auto;
+  flex: 0 0 auto;
+}
+
+.batch__progress {
+  margin-top: 10px;
+}
+
+.batch__progress-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--tg-section-separator);
+  overflow: hidden;
+}
+
+.batch__progress-bar span {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--tg-link), hsl(205 80% 62%));
+  transition: width 0.4s ease;
+}
+
+.batch__progress-text {
+  display: block;
+  margin-top: 6px;
+  color: var(--tg-hint);
+  font-size: 11.5px;
+}
+
+.batch__note {
+  margin: 10px 0 0;
+  min-height: 16px;
+  color: var(--tg-hint);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.batch__note.is-bad {
+  color: hsl(2 72% 50%);
+}
+
+.batch__note.is-ok {
+  color: hsl(145 60% 36%);
+}
+
+.batch__results {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--tg-section-separator);
+}
+
+.batch__results-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.btn--sm {
+  padding: 5px 10px;
+  font-size: 12px;
+  width: auto;
+}
+
+.batch__table-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.batch__table {
+  width: 100%;
+  min-width: 520px;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.batch__table th {
+  padding: 6px 8px;
+  text-align: left;
+  font-weight: 600;
+  color: var(--tg-hint);
+  white-space: nowrap;
+  border-bottom: 1px solid var(--tg-section-separator);
+}
+
+.batch__table td {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--tg-section-separator);
+  white-space: nowrap;
+}
+
+.batch__table tr:last-child td {
+  border-bottom: 0;
+}
+
+.batch__table tr.is-error td {
+  color: hsl(2 72% 50%);
+  white-space: normal;
+}
+
+.batch__cell-name {
+  font-weight: 600;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.batch__cell-price {
+  font-weight: 600;
+}
+
+.batch__cell-ok { color: hsl(145 60% 36%); }
+.batch__cell-warn { color: hsl(32 85% 38%); }
+.batch__cell-bad { color: hsl(2 72% 50%); font-weight: 600; }
+
+.batch__error {
+  font-weight: 400;
+  opacity: 0.9;
+}
+
 /* Реклама в канале: доля и просадка охвата */
 .adload {
   margin: 14px 0 0;

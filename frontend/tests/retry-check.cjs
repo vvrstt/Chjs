@@ -33,7 +33,16 @@ function makeWindow(responses) {
   window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   window.CHJS_CONFIG = { API_BASE_URL: "https://api.test" };
   let call = 0;
-  window.fetch = () => {
+  window.fetch = (url) => {
+    // Фоновые запросы страницы (подписка, тарифы) не считаем: они не
+    // относятся к ретраям анализа и раньше сбивали счётчик.
+    const href = String(url);
+    if (href.indexOf("/api/subscription") >= 0) {
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, subscription: null }) });
+    }
+    if (href.indexOf("/api/plans") >= 0) {
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, plans: [] }) });
+    }
     const item = responses[Math.min(call, responses.length - 1)];
     call += 1;
     if (item === "network") return Promise.reject(new TypeError("Failed to fetch"));

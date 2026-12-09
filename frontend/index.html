@@ -347,6 +347,51 @@
           <button type="button" class="notice__close" id="compareErrorClose" aria-label="Закрыть">&times;</button>
         </div>
 
+        <!-- Пакетная проверка: список каналов одной пачкой -->
+        <section class="batch" id="batchBlock">
+          <button type="button" class="batch__toggle" id="batchToggle" aria-expanded="false" aria-controls="batchBody">
+            <span class="batch__toggle-text">
+              <strong>Проверить пачкой</strong>
+              <small>до 25 каналов сразу — тариф с подпиской</small>
+            </span>
+            <span class="batch__chevron" aria-hidden="true">›</span>
+          </button>
+
+          <div class="batch__body" id="batchBody" hidden>
+            <textarea
+              id="batchInput"
+              class="batch__input"
+              rows="4"
+              spellcheck="false"
+              autocapitalize="off"
+              autocorrect="off"
+              placeholder="@channel1, @channel2&#10;t.me/channel3&#10;https://t.me/channel4"
+            ></textarea>
+            <div class="batch__actions">
+              <span class="batch__count" id="batchCount">0 каналов</span>
+              <button type="button" class="btn btn--primary" id="batchRunBtn">
+                <span class="btn__label">Проверить все</span>
+                <span class="btn__spinner" aria-hidden="true"></span>
+              </button>
+            </div>
+            <div class="batch__progress" id="batchProgress" hidden>
+              <div class="batch__progress-bar"><span id="batchProgressFill"></span></div>
+              <span class="batch__progress-text" id="batchProgressText"></span>
+            </div>
+            <p class="batch__note" id="batchNote" role="status" aria-live="polite"></p>
+
+            <div class="batch__results" id="batchResults" hidden>
+              <div class="batch__results-head">
+                <span id="batchSummary"></span>
+                <button type="button" class="btn btn--ghost btn--sm" id="batchCsvBtn">В Excel</button>
+              </div>
+              <div class="batch__table-wrap">
+                <table class="batch__table" id="batchTable"></table>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <ul class="compare__list" id="compareList"></ul>
         <p class="compare__hint" id="compareHint">Пока пусто. Добавьте канал — он появится в списке.</p>
 
@@ -391,6 +436,60 @@
           </div>
           <div class="hero__meta" id="profileMeta"></div>
           <p class="profile__note" id="profileNote">Откройте приложение из бота в Telegram — тогда здесь появятся ваши данные.</p>
+        </article>
+
+        <article class="card deals" id="dealsCard">
+          <div class="card__head">
+            <h3>Журнал закупок</h3>
+            <span class="badge badge--neutral" id="dealsBadge">0 сделок</span>
+          </div>
+          <p class="deals__intro">
+            Личная история размещений: сколько отдали, сколько пришло.
+            Хранится только на этом устройстве — на сервер не уходит.
+          </p>
+
+          <div class="deals__summary" id="dealsSummary" hidden>
+            <div class="deals__stat"><span id="dealsSpent">—</span><small>потрачено</small></div>
+            <div class="deals__stat"><span id="dealsEarned">—</span><small>вернулось</small></div>
+            <div class="deals__stat"><span id="dealsRoi">—</span><small>ROI</small></div>
+            <div class="deals__stat"><span id="dealsAvgCpm">—</span><small>CPM факт</small></div>
+          </div>
+
+          <form class="deals__form" id="dealForm" autocomplete="off">
+            <div class="deals__grid">
+              <label class="deals__field">
+                <span class="deals__label">Канал</span>
+                <input id="dealChannel" class="deals__input" type="text" placeholder="@username" maxlength="128" spellcheck="false" />
+              </label>
+              <label class="deals__field">
+                <span class="deals__label">Дата поста</span>
+                <input id="dealDate" class="deals__input" type="date" />
+              </label>
+              <label class="deals__field">
+                <span class="deals__label">Заплатили, ₽</span>
+                <input id="dealPrice" class="deals__input" type="number" inputmode="numeric" min="0" step="100" placeholder="0" />
+              </label>
+              <label class="deals__field">
+                <span class="deals__label">Охват поста</span>
+                <input id="dealViews" class="deals__input" type="number" inputmode="numeric" min="0" step="100" placeholder="0" />
+              </label>
+              <label class="deals__field">
+                <span class="deals__label">Переходов</span>
+                <input id="dealConversions" class="deals__input" type="number" inputmode="numeric" min="0" step="1" placeholder="необязательно" />
+              </label>
+              <label class="deals__field">
+                <span class="deals__label">Заработали, ₽</span>
+                <input id="dealRevenue" class="deals__input" type="number" inputmode="numeric" min="0" step="100" placeholder="необязательно" />
+              </label>
+            </div>
+            <div class="deals__actions">
+              <button type="submit" class="btn btn--primary" id="dealSubmit">Добавить сделку</button>
+              <button type="button" class="btn btn--ghost btn--sm" id="dealsClearBtn" hidden>Очистить</button>
+            </div>
+            <p class="deals__note" id="dealsNote" role="status" aria-live="polite"></p>
+          </form>
+
+          <div class="deals__list" id="dealsList"></div>
         </article>
 
         <article class="card plan" id="planCard">
@@ -463,6 +562,7 @@
 
   <script src="config.js"></script>
   <script src="history.js"></script>
+  <script src="deals.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
