@@ -132,6 +132,11 @@ whenReady(win, () => {
   check("кнопка очистки скрыта", doc.getElementById("dealsClearBtn").hidden);
   check("дата по умолчанию заполнена", /^\d{4}-\d{2}-\d{2}$/.test(doc.getElementById("dealDate").value));
 
+  // Бренд: в шапке Mini App Telegram показывает имя бота, а не <title>.
+  check("название в заголовке страницы — Chjs", /Chjs/.test(doc.title));
+  check("в бренде нет «Ad Ways»", !/Ad\s?Ways/i.test(doc.body.textContent));
+  check("подпись бренда на месте", /Антинакрутка для Telegram/.test(doc.body.textContent));
+
   // Пустая форма — понятная ошибка, ничего не сохраняется.
   doc.getElementById("dealForm").dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }));
   check("пустой канал отклонён в UI", /Укажите канал/.test(doc.getElementById("dealsNote").textContent));

@@ -76,6 +76,7 @@
     adLoadText: $("adLoadText"),
     periodTrend: $("periodTrend"),
     csvBtn: $("csvBtn"),
+    botNameHint: $("botNameHint"),
     batchBlock: $("batchBlock"),
     batchToggle: $("batchToggle"),
     batchBody: $("batchBody"),
@@ -1892,6 +1893,20 @@
     }
   }
 
+  function renderBotName() {
+    if (!el.botNameHint) return;
+    // Telegram.WebApp 8.0+ отдаёт имя бота: в шапке Mini App пользователь
+    // видит именно его, а не <title>. Показываем, если оно расходится
+    // с брендом — это сразу заметно владельцу, а не только закупщику.
+    const botName = (tg && (tg.initDataUnsafe || {}).bot_name) || "";
+    if (!botName) {
+      el.botNameHint.hidden = true;
+      return;
+    }
+    el.botNameHint.hidden = false;
+    el.botNameHint.textContent = "Бот: " + botName;
+  }
+
   function updateProfile() {
     if (!el.profileName) return;
     const user = parseInitUser();
@@ -2922,6 +2937,7 @@
     bindCsv();
     bindBatch();
     bindDeals();
+    renderBotName();
     loadSubscription();
     loadPlans();
     syncAdControls();
