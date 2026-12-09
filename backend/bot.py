@@ -53,7 +53,7 @@ STARS_PROVIDER = ""
 PAYMENTS_READY = True
 
 SUB_TEXT = (
-    "<b>Подписка на Chjs</b> ⭐\n\n"
+    "<b>Подписка на Ad Ways</b> ⭐\n\n"
     "Бесплатно — 3 анализа в неделю. С подпиской — без ограничений:\n"
     "любой канал, чат или бот, сколько нужно, плюс история проверок.\n\n"
     "Месяц — 100 ★. Дольше — дешевле:\n"
@@ -63,7 +63,7 @@ SUB_TEXT = (
 )
 
 START_TEXT = (
-    "<b>Chjs — проверка Telegram-каналов, чатов и ботов</b>\n\n"
+    "<b>Ad Ways — проверка Telegram-каналов, чатов и ботов</b>\n\n"
     "Отправьте боту ссылку на канал, чат или бота — или откройте Mini App: "
     "там удобный поиск, метрики и оценка риска накрутки.\n\n"
     "Что анализируем:\n"
@@ -76,12 +76,11 @@ START_TEXT = (
 
 # Название бота — это и есть заголовок Mini App: Telegram показывает имя
 # бота в шапке и в списке чатов, а не <title> из index.html. Держим его
-# в одном месте, чтобы не расходилось с интерфейсом (раньше бот назывался
-# «Ad Ways», а в приложении было «Chjs» — пользователи видели разное).
-BRAND_NAME = "Chjs — проверка каналов"
+# в одном месте, чтобы не расходилось с интерфейсом.
+BRAND_NAME = "Ad Ways — проверка каналов"
 BRAND_SHORT = "Антинакрутка для Telegram: охваты, ER и риск перед закупкой рекламы."
 BRAND_DESCRIPTION = (
-    "Chjs — проверка Telegram-каналов перед закупкой рекламы.\n\n"
+    "Ad Ways — проверка Telegram-каналов перед закупкой рекламы.\n\n"
     "Отправьте боту ссылку на канал, чат или бота или откройте Mini App: "
     "охваты, ER, тематика, рекламная загрузка, качество аудитории и риск накрутки по шкале 0–100.\n\n"
     "Бесплатно — 3 проверки в неделю, с подпиской — без ограничений."
@@ -185,7 +184,7 @@ def build_dispatcher(
         user_id = callback.from_user.id
         try:
             link = await callback.bot.create_invoice_link(
-                title=f"Chjs Премиум — {plan['title']}",
+                title=f"Ad Ways Премиум — {plan['title']}",
                 description=(
                     f"Анализы без ограничений на {plan['months'] * 30} дней. "
                     f"Тариф {plan['stars']} ★"
@@ -193,7 +192,7 @@ def build_dispatcher(
                 ),
                 payload=build_payload(user_id, plan_code),
                 currency="XTR",
-                prices=[LabeledPrice(label=f"Chjs Премиум, {plan['title']}", amount=plan["stars"])],
+                prices=[LabeledPrice(label=f"Ad Ways Премиум, {plan['title']}", amount=plan["stars"])],
                 provider_token=STARS_PROVIDER,
             )
         except Exception:  # noqa: BLE001
@@ -328,7 +327,7 @@ async def on_bot_startup(bot: Bot, webapp_url: str) -> None:
         logger.warning("Не удалось установить список команд", exc_info=True)
 
     # Имя бота = заголовок Mini App. Без этого в шапке остаётся старое
-    # название («Ad Ways»), даже если в index.html уже «Chjs».
+    # название, даже если в index.html уже новое.
     # Telegram ограничивает частоту смены имени, поэтому ошибку не
     # считаем фатальной: если не сменилось — в логах будет предупреждение.
     try:

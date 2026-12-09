@@ -267,7 +267,7 @@
         tg.enableClosingConfirmation();
       }
     } catch (err) {
-      console.warn("[Chjs] Telegram WebApp init:", err);
+      console.warn("[Ad Ways] Telegram WebApp init:", err);
     }
     applyTheme();
     if (tg.onEvent) {
@@ -1894,18 +1894,27 @@
   }
 
   // Имя бота = заголовок Mini App. Telegram показывает в шапке имя из
-  // BotFather, а не <title> страницы, поэтому расхождение («Ad Ways» снаружи,
-  // «Chjs» внутри) замечает только пользователь. Если Telegram отдаёт
-  // bot_name и оно не совпало с брендом — говорим об этом прямо и подсказываем,
-  // где менять.
-  const BRAND_TITLE = "Chjs";
+  // BotFather, а не <title> страницы, поэтому расхождение бренда и шапки
+  // замечает только пользователь. Если Telegram отдаёт bot_name и оно не
+  // совпало с брендом — говорим прямо и подсказываем, где менять.
+  //
+  // «Ad Ways» и «AdWays» считаем совпадением: Telegram/BotFather не всегда
+  // держат пробел, а для пользователя это один и тот же бренд.
+  const BRAND_TITLE = "Ad Ways";
+  const BRAND_TITLE_COMPACT = BRAND_TITLE.replace(/\s+/g, "").toLowerCase();
+
+  function matchesBrand(name) {
+    const compact = String(name || "").replace(/\s+/g, "").toLowerCase();
+    return compact.indexOf(BRAND_TITLE_COMPACT) === 0;
+  }
 
   function renderBotName() {
     if (!el.botNameHint) return;
     const botName = ((tg && tg.initDataUnsafe && tg.initDataUnsafe.bot_name) || "").trim();
-    if (!botName || botName.indexOf(BRAND_TITLE) === 0) {
+    if (!botName || matchesBrand(botName)) {
       el.botNameHint.hidden = true;
       el.botNameHint.textContent = "";
+      el.botNameHint.classList.remove("brand__botname--warn");
       return;
     }
     el.botNameHint.hidden = false;
@@ -2357,7 +2366,7 @@
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = "chjs-batch-" + new Date().toISOString().slice(0, 10) + ".csv";
+      link.download = "adways-batch-" + new Date().toISOString().slice(0, 10) + ".csv";
       document.body.append(link);
       link.click();
       link.remove();
@@ -2717,7 +2726,7 @@
     const risk = data.risk || {};
     const stats = data.stats || {};
     const lines = [];
-    lines.push("Chjs — отчёт по " + (entity.title || data.input));
+    lines.push("Ad Ways — отчёт по " + (entity.title || data.input));
     lines.push("Тип: " + (entity.type_label || "—"));
     if (entity.username) lines.push("Ссылка: https://t.me/" + entity.username);
     lines.push("Риск накрутки: " + (risk.score != null ? risk.score + "/100 (" + risk.label + ")" : "нет данных"));
@@ -2738,7 +2747,7 @@
       risk.signals.forEach((signal) => lines.push("• +" + signal.points + " " + signal.title));
     }
     lines.push("");
-    lines.push("Проверено в Chjs");
+    lines.push("Проверено в Ad Ways");
     return lines.join("\n");
   }
 
@@ -2818,7 +2827,7 @@
   function downloadCsv() {
     if (!state.current) return;
     const csv = "\ufeff" + buildCsvRow(state.current);
-    const name = "chjs-" + ((state.current.entity && state.current.entity.username) || "channel") +
+    const name = "adways-" + ((state.current.entity && state.current.entity.username) || "channel") +
       "-" + new Date().toISOString().slice(0, 10) + ".csv";
 
     try {
@@ -2958,11 +2967,11 @@
 
     if (state.apiBase === null) {
       console.warn(
-        "[Chjs] API_BASE_URL не задан: откройте frontend/config.js и укажите URL сервиса на Render.\n" +
+        "[Ad Ways] API_BASE_URL не задан: откройте frontend/config.js и укажите URL сервиса на Render.\n" +
           "Быстрая проверка без передеплоя: добавьте к адресу страницы ?api=https://<service>.onrender.com"
       );
     } else {
-      console.info("[Chjs] API:", state.apiBase || "тот же origin");
+      console.info("[Ad Ways] API:", state.apiBase || "тот же origin");
     }
 
     const params = new URLSearchParams(window.location.search);

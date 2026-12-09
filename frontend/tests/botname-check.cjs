@@ -3,9 +3,8 @@
  * Подсказка про имя бота в шапке Mini App.
  *
  * Telegram показывает в шапке имя бота из BotFather, а не <title>
- * страницы. Пользователь видел «Ad Ways» снаружи и «Chjs» внутри.
- * Набор держит поведение подсказки: молчим, когда всё совпало,
- * и объясняем, когда нет.
+ * страницы. Набор держит поведение подсказки: молчим, когда имя
+ * совпало с брендом, и объясняем, когда нет.
  */
 "use strict";
 
@@ -104,7 +103,7 @@ const hintOf = (doc) => doc.getElementById("botNameHint");
 async function main() {
   console.log("# имя совпало с брендом");
   {
-    const hint = hintOf(await bootAndSettle("Chjs — проверка каналов"));
+    const hint = hintOf(await bootAndSettle("Ad Ways — проверка каналов"));
     check("подсказка скрыта", hint.hidden === true);
     check("текста не осталось", hint.textContent === "");
     check("warn-класс не навешен", !hint.classList.contains("brand__botname--warn"));
@@ -112,19 +111,25 @@ async function main() {
 
   console.log("# имя начинается с бренда — тоже молчим");
   {
-    const hint = hintOf(await bootAndSettle("Chjs"));
-    check("«Chjs» без хвоста — не расхождение", hint.hidden === true);
+    const hint = hintOf(await bootAndSettle("Ad Ways"));
+    check("«Ad Ways» без хвоста — не расхождение", hint.hidden === true);
+  }
+
+  console.log("# «AdWays» без пробела — тот же бренд");
+  {
+    const hint = hintOf(await bootAndSettle("AdWays"));
+    check("слитное написание не считается расхождением", hint.hidden === true);
   }
 
   console.log("# имя чужое — объясняем причину и что делать");
   {
-    const hint = hintOf(await bootAndSettle("Ad Ways"));
+    const hint = hintOf(await bootAndSettle("Chjs"));
     const text = hint.textContent;
     check("подсказка показана", hint.hidden === false);
-    check("видно фактическое имя", /Ad Ways/.test(text));
+    check("видно фактическое имя", /Chjs/.test(text));
     check("сказано, что это имя бота, а не заголовок", /имя бота из BotFather/i.test(text));
     check("подсказан BotFather /setname", /\/setname/.test(text));
-    check("подсказано новое имя", /Chjs — проверка каналов/.test(text));
+    check("подсказано новое имя", /Ad Ways — проверка каналов/.test(text));
     check("warn-класс навешен", hint.classList.contains("brand__botname--warn"));
     check("текст не выглядит сырым HTML", text.indexOf("<") === -1);
   }

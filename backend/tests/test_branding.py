@@ -1,8 +1,8 @@
 """Проверка бренда: имя бота — это заголовок Mini App, оно должно
 совпадать с названием в интерфейсе.
 
-Раньше бот назывался «Ad Ways», а в приложении было «Chjs»: пользователь
-видел в шапке Mini App одно название, а внутри — другое.
+Несовпадение имени бота и интерфейса пользователь видит как два разных
+продукта: в шапке Mini App одно название, внутри — другое.
 """
 
 import asyncio
@@ -20,9 +20,7 @@ from backend.bot import (
 
 
 def test_brand_name_is_product_name():
-    assert BRAND_NAME.startswith("Chjs")
-    assert "Ad Ways" not in BRAND_NAME
-    assert "AdWays" not in BRAND_NAME
+    assert BRAND_NAME.startswith("Ad Ways")
 
 
 def test_brand_name_fits_telegram_limit():
@@ -125,9 +123,9 @@ def test_startup_records_mismatch_when_telegram_kept_old_name():
     """Telegram отложил смену — расхождение видно, ошибки при этом нет."""
 
     _reset_brand_state()
-    asyncio.run(on_bot_startup(_bot_returning("Ad Ways"), "https://example.com"))
+    asyncio.run(on_bot_startup(_bot_returning("Chjs"), "https://example.com"))
 
-    assert BRAND_STATE["actual_name"] == "Ad Ways"
+    assert BRAND_STATE["actual_name"] == "Chjs"
     assert BRAND_STATE["synced"] is False
     assert BRAND_STATE["error"] is None
 
@@ -136,7 +134,7 @@ def test_startup_stores_error_when_rename_failed():
     """Отказ по частоте сохраняем текстом, а не только в лог."""
 
     _reset_brand_state()
-    bot = _bot_returning("Ad Ways", rename_error=RuntimeError("Too Many Requests: retry after 60"))
+    bot = _bot_returning("Chjs", rename_error=RuntimeError("Too Many Requests: retry after 60"))
     asyncio.run(on_bot_startup(bot, "https://example.com"))
 
     assert "Too Many Requests" in BRAND_STATE["error"]

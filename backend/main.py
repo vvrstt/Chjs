@@ -337,7 +337,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await analyzer.stop()
 
     app = FastAPI(
-        title="Chjs — Telegram anti-fraud analyzer",
+        title="Ad Ways — Telegram anti-fraud analyzer",
         description="MVP-анализатор Telegram-каналов, чатов и ботов с оценкой накрутки.",
         version="1.0.0",
         lifespan=lifespan,
@@ -683,7 +683,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         try:
             link = await bot.create_invoice_link(
-                title=f"Chjs Премиум — {plan['title']}",
+                title=f"Ad Ways Премиум — {plan['title']}",
                 description=(
                     f"Анализы без ограничений на {plan['months'] * 30} дней. "
                     f"Тариф {plan['stars']} ★"
@@ -692,7 +692,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 payload=build_payload(auth.user_id, payload.plan),
                 currency="XTR",
                 prices=[
-                    {"label": f"Chjs Премиум, {plan['title']}", "amount": plan["stars"]}
+                    {"label": f"Ad Ways Премиум, {plan['title']}", "amount": plan["stars"]}
                 ],
                 provider_token="",
             )
