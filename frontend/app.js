@@ -67,6 +67,15 @@
     planPlans: $("planPlans"),
     planPlansList: $("planPlansList"),
     plansNote: $("plansNote"),
+    adLoadBlock: $("adLoadBlock"),
+    adLoadLevel: $("adLoadLevel"),
+    adLoadBar: $("adLoadBar"),
+    adLoadOrganic: $("adLoadOrganic"),
+    adLoadAds: $("adLoadAds"),
+    adLoadDrop: $("adLoadDrop"),
+    adLoadText: $("adLoadText"),
+    periodTrend: $("periodTrend"),
+    csvBtn: $("csvBtn"),
     potVerdict: $("potVerdict"),
     potDisclaimer: $("potDisclaimer"),
     periodCard: $("periodCard"),
@@ -864,6 +873,8 @@
     }
     el.potGrid.replaceChildren(...grid);
 
+    renderAdLoad(ad && ad.ad_load);
+
     el.potDisclaimer.hidden = false;
     el.potDisclaimer.textContent = ad
       ? ad.disclaimer
@@ -877,6 +888,41 @@
     }
 
     updateAdVerdict(data);
+  }
+
+  function renderAdLoad(load) {
+    if (!el.adLoadBlock) return;
+    if (!load || !load.available || load.share_percent == null) {
+      el.adLoadBlock.hidden = true;
+      return;
+    }
+    el.adLoadBlock.hidden = false;
+
+    const share = Number(load.share_percent) || 0;
+    const levelText = { low: "мало", medium: "умеренно", high: "плотно", unknown: "—" }[load.level] || "—";
+    el.adLoadLevel.textContent = levelText + " · " + share + "%";
+    el.adLoadLevel.className = "adload__level adload__level--" + (load.level || "unknown");
+    el.adLoadBar.style.width = Math.min(100, Math.max(2, share)) + "%";
+    el.adLoadBar.className = "adload__bar-fill adload__bar-fill--" + (load.level || "unknown");
+
+    el.adLoadOrganic.textContent = load.organic_median_views ? compact(load.organic_median_views) : "—";
+    el.adLoadAds.textContent = load.ad_median_views ? compact(load.ad_median_views) : "—";
+
+    if (load.drop_percent == null) {
+      el.adLoadDrop.textContent = "—";
+      el.adLoadDrop.className = "adload__cell-value";
+    } else if (load.drop_percent >= 20) {
+      el.adLoadDrop.textContent = "−" + Math.round(load.drop_percent) + "%";
+      el.adLoadDrop.className = "adload__cell-value adload__cell-value--bad";
+    } else if (load.drop_percent > -10) {
+      el.adLoadDrop.textContent = "ровно";
+      el.adLoadDrop.className = "adload__cell-value adload__cell-value--ok";
+    } else {
+      el.adLoadDrop.textContent = "+" + Math.round(-load.drop_percent) + "%";
+      el.adLoadDrop.className = "adload__cell-value adload__cell-value--ok";
+    }
+
+    el.adLoadText.textContent = load.summary || "";
   }
 
   function adRating(data) {
@@ -996,6 +1042,17 @@
     }
   }
 
+  function renderTrend(trend) {
+    if (!el.periodTrend) return;
+    if (!trend || !trend.available) {
+      el.periodTrend.hidden = true;
+      return;
+    }
+    el.periodTrend.hidden = false;
+    el.periodTrend.textContent = trend.label;
+    el.periodTrend.className = "period__trend period__trend--" + trend.direction;
+  }
+
   function renderPeriod(data) {
     const period = data.period;
     if (!el.periodCard) return;
@@ -1004,6 +1061,8 @@
       return;
     }
     el.periodCard.hidden = false;
+
+    renderTrend(period.trend);
 
     const caps = capabilitiesOf(data);
     const valueLabel = caps.has_reach ? "медиана охвата" : "медиана просмотров";
@@ -2192,6 +2251,82 @@
     }
   }
 
+  function csvCell(value) {
+    if (value == null) return "";
+    const text = String(value);
+    // Точка с запятой — разделитель, который Excel ждёт в русской локали;
+    // саму точку с запятой внутри значения экранируем кавычками.
+    return /[";\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+  }
+
+  function buildCsvRow(data) {
+    const entity = data.entity || {};
+    const stats = data.stats || {};
+    const period = data.period || {};
+    const theme = data.theme || {};
+    const ad = data.ad || {};
+    const risk = data.risk || {};
+    const load = ad.ad_load || {};
+    const price = ad.price || {};
+    const cpm = ad.cpm || {};
+    const ctr = ad.ctr || {};
+    const market = ad.cpc_market || {};
+    const trend = period.trend || {};
+
+    const headers = [
+      "Канал", "Ссылка", "Тип", "Подписчиков", "Медиана охвата", "Охват рекламы",
+      "Цена низ", "Цена медиана", "Цена верх", "CPM низ", "CPM верх",
+      "Реклама %", "Просадка рекламы %", "Тематика", "CTR %", "CPC ₽",
+      "CPC рынок ₽", "Тренд охвата %", "Риск 0-100", "ER %", "Проверено"
+    ];
+    const row = [
+      entity.title || "",
+      entity.username ? "@" + entity.username : (entity.link || ""),
+      entity.type_label || entity.type || "",
+      entity.subscribers ?? entity.participants ?? "",
+      period.mature_median_views ?? stats.median_views ?? "",
+      load.expected_views ?? ad.reach_estimate ?? "",
+      price.low ?? "", price.mid ?? "", price.high ?? "",
+      cpm.low ?? "", cpm.high ?? "",
+      load.share_percent ?? "", load.drop_percent ?? "",
+      theme.label || "Смешанная",
+      ctr.percent ?? "", ctr.cpc ?? "",
+      market.benchmark ?? "", trend.change_percent ?? "",
+      risk.score ?? "", stats.er_percent ?? "",
+      (data.analyzed_at || "").slice(0, 10)
+    ];
+    return [headers, row].map((cells) => cells.map(csvCell).join(";")).join("\r\n");
+  }
+
+  function downloadCsv() {
+    if (!state.current) return;
+    const csv = "\ufeff" + buildCsvRow(state.current);
+    const name = "chjs-" + ((state.current.entity && state.current.entity.username) || "channel") +
+      "-" + new Date().toISOString().slice(0, 10) + ".csv";
+
+    try {
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = name;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      haptic("success");
+    } catch (_) {
+      // В старых webview скачивание недоступно — отдаём текст, его можно
+      // сохранить в файл вручную.
+      showAlert(csv.replace(/^\ufeff/, ""));
+    }
+  }
+
+  function bindCsv() {
+    if (!el.csvBtn) return;
+    el.csvBtn.addEventListener("click", downloadCsv);
+  }
+
   function shareViaTelegram() {
     if (!state.current) return;
     const text = buildReport(state.current);
@@ -2290,6 +2425,7 @@
     bindPotential();
     bindSubscription();
     bindPlans();
+    bindCsv();
     loadSubscription();
     loadPlans();
     syncAdControls();

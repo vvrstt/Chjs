@@ -43,7 +43,18 @@ const payloads = [
   makePayload({ username: "gamma", title: "Gamma", subscribers: 200000, reach: 5000, er: 2.5, risk: 70, cpm: 320, price: 1600 })
 ];
 let idx = 0;
-window.fetch = () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, data: payloads[idx++] }) });
+// Подписка и витрина тарифов подгружаются на старте и иначе съедят ответы
+// анализа: отдаём им пустые заглушки, чтобы индекс шёл только по payloads.
+window.fetch = (url) => {
+  const href = String(url);
+  if (href.indexOf("/api/subscription") >= 0) {
+    return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, subscription: null }) });
+  }
+  if (href.indexOf("/api/plans") >= 0) {
+    return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, plans: [] }) });
+  }
+  return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, data: payloads[idx++] }) });
+};
 
 window.eval(historySrc);
 window.eval(appSrc);
@@ -97,6 +108,11 @@ ready(() => {
 
       add("gamma");
       setTimeout(() => {
+        if (process.env.DEBUG_COMPARE) {
+          console.log("items:", doc.querySelectorAll(".compare__item").length,
+                      "| err:", doc.getElementById("compareError").hidden,
+                      "|", doc.getElementById("compareError").textContent.slice(0, 120));
+        }
         check("три канала", doc.querySelectorAll(".compare__item").length === 3);
         check("добавление заблокировано на 3", doc.getElementById("compareAddBtn").disabled);
 

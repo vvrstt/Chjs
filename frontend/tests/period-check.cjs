@@ -50,6 +50,15 @@ const payload = {
     mature_median_views: 11000,
     mature_avg_views: 11500,
     truncated_by_limit: false,
+    trend: {
+      available: true,
+      direction: "falling",
+      change_percent: -33.3,
+      newest_median: 9000,
+      oldest_median: 13500,
+      slices_compared: 3,
+      label: "Охват падает: −33.3% за 90 дней"
+    },
     slices: [
       { index: 0, posts: 12, median_views: 9000, avg_views: 9500 },
       { index: 1, posts: 25, median_views: 14000, avg_views: 14500 },
@@ -77,8 +86,28 @@ whenReady(win, () => {
     check("подпись про зрелые посты", /42 зрелым постам/.test(doc.getElementById("periodNote").textContent));
     check("метаданные периода", doc.getElementById("periodMeta").textContent.indexOf("90 дн") >= 0);
 
+    // Тренд охвата: 9000 в свежем срезе против 13500 в старом — падение.
+    const trend = doc.getElementById("periodTrend");
+    check("тренд показан", !trend.hidden);
+    check("тренд: падение распознано", /падает/.test(trend.textContent));
+    check("тренд: класс falling", trend.className.indexOf("period__trend--falling") >= 0);
+
+    // Без тренда в ответе — карточка периода остаётся, но строка тренда скрыта.
+    const noTrend = JSON.parse(JSON.stringify(payload));
+    delete noTrend.period.trend;
+
+    // Без тренда — строка тренда скрыта.
+    const winTrend = boot(noTrend);
+    whenReady(winTrend, () => {
+      winTrend.document.getElementById("targetInput").value = "@chan";
+      winTrend.document.getElementById("searchForm").dispatchEvent(new winTrend.Event("submit", { bubbles: true, cancelable: true }));
+      setTimeout(() => {
+        check("без тренда строка скрыта", winTrend.document.getElementById("periodTrend").hidden);
+      }, 120);
+    });
+
     // Нет периода — карточка скрыта (старый бэкенд)
-    const legacy = { ...payload };
+    const legacy = JSON.parse(JSON.stringify(payload));
     delete legacy.period;
     const win2 = boot(legacy);
     whenReady(win2, () => {
