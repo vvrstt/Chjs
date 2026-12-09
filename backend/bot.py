@@ -74,6 +74,19 @@ START_TEXT = (
     "Нажмите кнопку ниже, чтобы открыть Mini App."
 )
 
+# Название бота — это и есть заголовок Mini App: Telegram показывает имя
+# бота в шапке и в списке чатов, а не <title> из index.html. Держим его
+# в одном месте, чтобы не расходилось с интерфейсом (раньше бот назывался
+# «Ad Ways», а в приложении было «Chjs» — пользователи видели разное).
+BRAND_NAME = "Chjs — проверка каналов"
+BRAND_SHORT = "Антинакрутка для Telegram: охваты, ER и риск перед закупкой рекламы."
+BRAND_DESCRIPTION = (
+    "Chjs — проверка Telegram-каналов перед закупкой рекламы.\n\n"
+    "Отправьте боту ссылку на канал, чат или бота или откройте Mini App: "
+    "охваты, ER, тематика, рекламная загрузка, качество аудитории и риск накрутки по шкале 0–100.\n\n"
+    "Бесплатно — 3 проверки в неделю, с подпиской — без ограничений."
+)
+
 HELP_TEXT = (
     "<b>Как пользоваться</b>\n\n"
     "1. Откройте Mini App кнопкой ниже или меню слева.\n"
@@ -297,11 +310,32 @@ async def on_bot_startup(bot: Bot, webapp_url: str) -> None:
             commands=[
                 BotCommand(command="start", description="Открыть Mini App"),
                 BotCommand(command="help", description="Как пользоваться"),
+                BotCommand(command="subscribe", description="Подписка за звёзды"),
             ],
             scope=BotCommandScopeDefault(),
         )
     except Exception:  # noqa: BLE001
         logger.warning("Не удалось установить список команд", exc_info=True)
+
+    # Имя бота = заголовок Mini App. Без этого в шапке остаётся старое
+    # название («Ad Ways»), даже если в index.html уже «Chjs».
+    # Telegram ограничивает частоту смены имени, поэтому ошибку не
+    # считаем фатальной: если не сменилось — в логах будет предупреждение.
+    try:
+        await bot.set_my_name(name=BRAND_NAME)
+        logger.info("Имя бота синхронизировано: %s", BRAND_NAME)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Не удалось сменить имя бота: %s", exc)
+
+    try:
+        await bot.set_my_short_description(short_description=BRAND_SHORT)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Не удалось обновить короткое описание: %s", exc)
+
+    try:
+        await bot.set_my_description(description=BRAND_DESCRIPTION)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Не удалось обновить описание: %s", exc)
 
 
 async def register_webhook(

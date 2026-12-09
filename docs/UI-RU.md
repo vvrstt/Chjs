@@ -124,7 +124,7 @@
 
 ```
 npm run check      # синтаксис
-npm run test:ui    # 266 проверок в 10 наборах (jsdom)
+npm run test:ui    # 269 проверок в 10 наборах (jsdom)
 npm run test:retry # 10 проверок ретраев (медленный, ~30 с)
 ```
 

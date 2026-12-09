@@ -1957,6 +1957,13 @@ button {
   color: hsl(2 75% 58%);
 }
 
+.brand__botname {
+  margin: 6px 0 0;
+  color: var(--tg-hint);
+  font-size: 11.5px;
+  opacity: 0.85;
+}
+
 /* Журнал закупок */
 .deals__intro {
   margin: 0 0 14px;
