@@ -68,6 +68,17 @@ class AnalyzeRequest(BaseModel):
     initData: str | None = Field(default=None, description="Алиас init_data для JS-клиентов")
 
 
+# Пауза между каналами в пакетной проверке: Telegram отвечает flood_wait
+# за частые запросы, а бесплатный Render имеет 1 CPU.
+BATCH_PAUSE_SECONDS = 1.2
+
+
+class BatchRequest(BaseModel):
+    urls: list[str] = Field(min_length=1, max_length=25)
+    init_data: str | None = None
+    initData: str | None = None
+
+
 class CheckoutRequest(BaseModel):
     plan: str = Field(min_length=1, max_length=8)
     init_data: str | None = None
@@ -78,6 +89,49 @@ class PromoRequest(BaseModel):
     code: str = Field(min_length=1, max_length=64)
     init_data: str | None = None
     initData: str | None = None
+
+
+def _batch_summary(result: dict[str, Any]) -> dict[str, Any]:
+    """Сжимает полный ответ анализа до строки таблицы.
+
+    25 полных отчётов — это мегабайты JSON и мобильный интернет пользователя.
+    Для пакетной проверки нужны только цифры для решения и ссылка на канал.
+    """
+
+    entity = result.get("entity") or {}
+    stats = result.get("stats") or {}
+    period = result.get("period") or {}
+    theme = result.get("theme") or {}
+    ad = result.get("ad") or {}
+    risk = result.get("risk") or {}
+    price = ad.get("price") or {}
+    load = ad.get("ad_load") or {}
+    ctr = ad.get("ctr") or {}
+    trend = period.get("trend") or {}
+    cpm = (theme.get("cpm") or {})
+
+    return {
+        "input": result.get("input"),
+        "title": entity.get("title"),
+        "username": entity.get("username"),
+        "type": entity.get("type"),
+        "subscribers": entity.get("subscribers") or entity.get("participants"),
+        "median_views": period.get("mature_median_views") or stats.get("median_views"),
+        "er_percent": stats.get("er_percent"),
+        "theme": theme.get("label"),
+        "theme_code": theme.get("code"),
+        "cpm": {"low": cpm.get("low"), "mid": cpm.get("mid"), "high": cpm.get("high")},
+        "price": {"low": price.get("low"), "mid": price.get("mid"), "high": price.get("high")},
+        "ad_share_percent": load.get("share_percent"),
+        "ad_drop_percent": load.get("drop_percent"),
+        "reach_for_ads": ad.get("reach_estimate"),
+        "ctr_percent": ctr.get("percent"),
+        "cpc": ctr.get("cpc"),
+        "risk_score": risk.get("score"),
+        "risk_label": risk.get("label"),
+        "trend_percent": trend.get("change_percent"),
+        "analyzed_at": result.get("analyzed_at"),
+    }
 
 
 def _error(status: int, code: str, message: str, **extra: Any) -> JSONResponse:
@@ -425,6 +479,170 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "ok": True,
             "data": result,
             "subscription": subscriptions.commit_analysis(auth.user_id),
+        }
+
+    # -- пакетная проверка --------------------------------------------------
+
+    @app.post("/api/batch")
+    async def batch_analyze(request: Request, payload: BatchRequest):
+        """Проверяет пачку каналов подряд — сценарий закупщика.
+
+        Ограничения:
+          * до 25 ссылок за раз, дубликаты схлопываются;
+          * последовательно, а не параллельно: Telegram за параллельные
+            запросы отвечает flood_wait и банит сессию;
+          * между анализами пауза, квота тратится только за успешные;
+          * премиум нужен потому, что пачка — это N анализов сразу.
+
+        Возвращает по каждому каналу либо сводку, либо понятную ошибку.
+        Даже если часть упала, отвечаем 200: закупщику нужен весь список,
+        а не первая ошибка.
+        """
+
+        auth, error = _auth_or_error(request, payload)
+        if error is not None:
+            return error
+        assert auth is not None
+
+        allowed, retry_after = limiter.check(f"batch:{auth.user_id}")
+        if not allowed:
+            return _error(
+                429,
+                "rate_limited",
+                f"Слишком много пакетных проверок. Подождите {retry_after} сек.",
+                retry_after=retry_after,
+            )
+
+        items: list[str] = []
+        seen: set[str] = set()
+        for raw in payload.urls:
+            target = (raw or "").strip()
+            if not target:
+                continue
+            key = target.lower().lstrip("@").replace("https://t.me/", "").replace("t.me/", "")
+            if key in seen:
+                continue
+            seen.add(key)
+            items.append(target)
+
+        if not items:
+            return _error(400, "empty_batch", "Добавьте хотя бы одну ссылку на канал.")
+
+        if not settings.analyzer_ready or analyzer is None:
+            await ensure_analyzer(reraise=False)
+        if analyzer is None:
+            return _error(
+                503,
+                "analyzer_unavailable",
+                "Telegram-клиент ещё подключается. Повторите проверку через 10–20 секунд.",
+            )
+
+        blocked, plan = subscriptions.can_analyze(auth.user_id)
+        if not plan.get("is_premium") and blocked:
+            return _error(
+                402,
+                "weekly_limit_reached",
+                "Бесплатные 3 анализа в неделю израсходованы. "
+                "Пакетная проверка доступна с подпиской — она тратит квоту за каждый канал.",
+                subscription=plan,
+            )
+        # Бесплатному пользователю пачка разрешена в пределах остатка квоты.
+        quota_left = None if plan.get("is_premium") else plan.get("left")
+
+        results: list[dict[str, Any]] = []
+        subscription_snapshot = subscriptions.snapshot(auth.user_id)
+
+        for index, target in enumerate(items):
+            if quota_left is not None and quota_left <= 0:
+                results.append(
+                    {
+                        "input": target,
+                        "ok": False,
+                        "error": {
+                            "code": "weekly_limit_reached",
+                            "message": "Квота на неделю закончилась — канал не проверен.",
+                        },
+                    }
+                )
+                continue
+
+            try:
+                normalize_target(target)
+            except InvalidTargetError as exc:
+                results.append(
+                    {
+                        "input": target,
+                        "ok": False,
+                        "error": {"code": exc.code, "message": exc.message},
+                    }
+                )
+                continue
+
+            try:
+                result = await analyzer.analyze(target)
+            except AnalyzerError as exc:
+                results.append(
+                    {
+                        "input": target,
+                        "ok": False,
+                        "error": {
+                            "code": exc.code,
+                            "message": exc.message,
+                            "retry_after": exc.retry_after,
+                        },
+                    }
+                )
+                # flood_wait от Telegram: дальше долбить бессмысленно,
+                # остальные помечаем как непроверенные.
+                if exc.code == "flood_wait":
+                    for rest in items[index + 1 :]:
+                        results.append(
+                            {
+                                "input": rest,
+                                "ok": False,
+                                "error": {
+                                    "code": "flood_wait",
+                                    "message": "Пропущено: Telegram ограничил частоту запросов.",
+                                    "retry_after": exc.retry_after,
+                                },
+                            }
+                        )
+                    break
+                continue
+            except Exception:  # noqa: BLE001
+                logger.exception("Пакетная проверка: сбой на %r", target)
+                results.append(
+                    {
+                        "input": target,
+                        "ok": False,
+                        "error": {"code": "internal_error", "message": "Внутренняя ошибка."},
+                    }
+                )
+                continue
+
+            subscription_snapshot = subscriptions.commit_analysis(auth.user_id)
+            if quota_left is not None:
+                quota_left = subscription_snapshot.get("left")
+
+            results.append({"input": target, "ok": True, "data": _batch_summary(result)})
+
+            # Пауза между каналами: щадим лимиты Telegram и ProgressBar (1 CPU).
+            if index < len(items) - 1:
+                await asyncio.sleep(BATCH_PAUSE_SECONDS)
+
+        ok_count = sum(1 for item in results if item["ok"])
+        logger.info(
+            "batch by @%s: %s/%s проверено",
+            auth.username or auth.user_id,
+            ok_count,
+            len(results),
+        )
+        return {
+            "ok": True,
+            "results": results,
+            "ok_count": ok_count,
+            "failed_count": len(results) - ok_count,
+            "subscription": subscription_snapshot,
         }
 
     # -- подписка ----------------------------------------------------------

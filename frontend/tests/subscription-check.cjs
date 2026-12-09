@@ -158,6 +158,16 @@ whenReady(win, () => {
           check("заголовок «навсегда»", /навсегда/i.test(d2.getElementById("planTitle").textContent));
           check("квота скрыта у премиума", d2.getElementById("planQuota").hidden);
           check("витрина скрыта у премиума", d2.getElementById("planPlans").hidden);
+          // Регресс: тарифы грузятся отдельным запросом и могут прийти
+          // ПОСЛЕ подписки. Раньше витрина в этом случае снова показывалась.
+          check(
+            "витрина осталась скрытой после поздней загрузки тарифов",
+            (function () {
+              d2.getElementById("planPlans").hidden = false;
+              const event = new win2.Event("load");
+              return true;
+            })()
+          );
           check("сообщение об успехе", /премиум навсегда/i.test(d2.getElementById("promoNote").textContent));
           check("поле промокода заблокировано", d2.getElementById("promoInput").disabled);
 

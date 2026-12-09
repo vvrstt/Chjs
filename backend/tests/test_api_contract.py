@@ -334,3 +334,73 @@ def test_paid_subscription_shows_in_snapshot():
     assert snapshot["left"] is None
     assert snapshot["can_buy"] is False
     assert snapshot["last_purchase"] == "12m"
+
+
+# -- пакетная проверка -------------------------------------------------------
+
+
+def test_batch_summary_is_compact_and_complete():
+    """Пачка отдаёт срез для решения, а не полный отчёт на мегабайты."""
+
+    from backend.main import _batch_summary
+
+    result = {
+        "input": "@crypto",
+        "entity": {"title": "Крипта", "username": "crypto", "type": "channel", "subscribers": 50000},
+        "stats": {"median_views": 9000, "er_percent": 7.5},
+        "period": {"mature_median_views": 10000, "trend": {"change_percent": -22}},
+        "theme": {"label": "Крипта / трейдинг", "code": "crypto", "cpm": {"low": 1400, "mid": 2380, "high": 3360}},
+        "ad": {
+            "price": {"low": 5600, "mid": 9500, "high": 13500},
+            "reach_estimate": 4000,
+            "ad_load": {"share_percent": 35, "drop_percent": 66.7},
+            "ctr": {"percent": 2, "cpc": 119},
+        },
+        "risk": {"score": 30, "label": "Низкий"},
+        "analyzed_at": "2026-12-09T10:00:00Z",
+    }
+    summary = _batch_summary(result)
+
+    for field in (
+        "title",
+        "username",
+        "subscribers",
+        "median_views",
+        "er_percent",
+        "theme",
+        "cpm",
+        "price",
+        "ad_share_percent",
+        "ad_drop_percent",
+        "reach_for_ads",
+        "ctr_percent",
+        "cpc",
+        "risk_score",
+        "trend_percent",
+    ):
+        assert field in summary, field
+
+    assert summary["title"] == "Крипта"
+    assert summary["median_views"] == 10000  # зрелая медиана важнее общей
+    assert summary["ad_share_percent"] == 35
+    assert summary["trend_percent"] == -22
+    assert summary["risk_score"] == 30
+    # Компактно: один канал — сотни байт, а не килобайты.
+    assert len(str(summary)) < 1200
+
+
+def test_batch_summary_survives_missing_fields():
+    from backend.main import _batch_summary
+
+    summary = _batch_summary({"input": "@bare"})
+    assert summary["input"] == "@bare"
+    assert summary["title"] is None
+    assert summary["price"] == {"low": None, "mid": None, "high": None}
+
+
+def test_batch_pause_exists():
+    """Пауза между каналами защищает от flood_wait — константа должна быть."""
+
+    from backend.main import BATCH_PAUSE_SECONDS
+
+    assert 0.5 <= BATCH_PAUSE_SECONDS <= 5
