@@ -2618,12 +2618,22 @@ button {
   font-size: 10.5px;
   line-height: 1.3;
   min-height: 26px;
+  /* Не больше двух строк: длинная подпись не должна рвать высоту плитки. */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .plan__tile-btn {
+  /* У .btn есть min-width 122px и height 48px — в колонке ~110px кнопка
+     вылезала за плитку и рвала раскладку. Здесь свои размеры, а
+     margin-top: auto прижимает кнопки к низу плиток разной высоты. */
   width: 100%;
-  margin-top: 6px;
-  padding: 7px 6px;
+  min-width: 0;
+  height: 36px;
+  margin-top: auto;
+  padding: 0 6px;
   font-size: 12.5px;
 }
 

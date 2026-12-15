@@ -49,13 +49,16 @@ const plansPayload = {
   currency: { code: "XTR", label: "звёзды Telegram", symbol: "★" }
 };
 
-function boot(handlers) {
+function boot(handlers, storage) {
   const dom = new JSDOM(html, { url: "https://vvrstt.github.io/Chjs/", runScripts: "outside-only", pretendToBeVisual: true });
   const { window } = dom;
   window.scrollTo = () => {};
   window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   window.CHJS_CONFIG = { API_BASE_URL: "https://api.test" };
   window.localStorage.clear();
+  if (storage) {
+    Object.keys(storage).forEach((key) => window.localStorage.setItem(key, storage[key]));
+  }
   // Минимальная initData: приложению нужно лишь наличие tg.initData,
   // подпись проверяет сервер; здесь важно, что UI работает.
   window.Telegram = {
@@ -144,7 +147,8 @@ whenReady(win, () => {
             Promise.resolve({
               ok: true,
               message: "Готово: премиум навсегда. Анализов без ограничений.",
-              subscription: premiumState
+              subscription: premiumState,
+              promo_ticket: "win2.signature"
             })
         })
     });
@@ -155,6 +159,10 @@ whenReady(win, () => {
         d2.getElementById("promoForm").dispatchEvent(new win2.Event("submit", { bubbles: true, cancelable: true }));
         setTimeout(() => {
           check("премиум включился", d2.getElementById("planBadge").textContent === "Премиум");
+          check(
+            "билет промокода сохранён",
+            win2.localStorage.getItem("chjs_promo_ticket_v1") === "win2.signature"
+          );
           check("заголовок «навсегда»", /навсегда/i.test(d2.getElementById("planTitle").textContent));
           check("квота скрыта у премиума", d2.getElementById("planQuota").hidden);
           check("витрина скрыта у премиума", d2.getElementById("planPlans").hidden);
@@ -316,8 +324,33 @@ whenReady(win, () => {
                                     !d6.getElementById("viewProfile").hidden
                                   );
 
-                                  console.log(failed === 0 ? "\nВсе проверки пройдены" : `\nПровалено проверок: ${failed}`);
-                                  process.exit(failed === 0 ? 0 : 1);
+                                  /* 7. Билет из хранилища уходит на сервер:
+                                     так премиум переживает рестарт Render */
+                                  let subHeaders = null;
+                                  const win7 = boot(
+                                    {
+                                      "https://api.test/api/subscription": (options) => {
+                                        subHeaders = (options && options.headers) || null;
+                                        return Promise.resolve({
+                                          ok: true,
+                                          status: 200,
+                                          json: () => Promise.resolve({ ok: true, subscription: freeState })
+                                        });
+                                      }
+                                    },
+                                    { chjs_promo_ticket_v1: "ticket.abc" }
+                                  );
+                                  whenReady(win7, () => {
+                                    setTimeout(() => {
+                                      check(
+                                        "билет отправлен в X-Promo-Ticket",
+                                        Boolean(subHeaders) && subHeaders["X-Promo-Ticket"] === "ticket.abc"
+                                      );
+
+                                      console.log(failed === 0 ? "\nВсе проверки пройдены" : `\nПровалено проверок: ${failed}`);
+                                      process.exit(failed === 0 ? 0 : 1);
+                                    }, 300);
+                                  });
                                 }, 300);
                               }, 250);
                             });

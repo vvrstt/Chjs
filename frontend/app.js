@@ -208,6 +208,25 @@
     profile: "Профиль"
   };
   const COMPARE_KEY = "chjs_compare_v1";
+  // Билет промокода переживает рестарт Render: подписки на сервере лежат
+  // в памяти, а билет (подписанный сервером) хранится здесь и шлётся
+  // назад в X-Promo-Ticket — премиум восстанавливается без повторного
+  // ввода кода. Срок внутри билета абсолютный, рестарт его не продлевает.
+  const PROMO_TICKET_KEY = "chjs_promo_ticket_v1";
+
+  function promoTicket() {
+    try {
+      return window.localStorage.getItem(PROMO_TICKET_KEY) || "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function withPromo(headers) {
+    const ticket = promoTicket();
+    if (ticket) headers["X-Promo-Ticket"] = ticket;
+    return headers;
+  }
 
   /**
    * Флаги «что вообще можно посчитать» для этого типа ресурса.
@@ -407,6 +426,7 @@
     if (tg && tg.initData) {
       headers["X-Telegram-Init-Data"] = tg.initData;
     }
+    withPromo(headers);
 
     let response = null;
     let networkError = null;
@@ -2222,10 +2242,10 @@
 
       const response = await window.fetch(state.apiBase + "/api/batch", {
         method: "POST",
-        headers: {
+        headers: withPromo({
           "Content-Type": "application/json",
           "X-Telegram-Init-Data": tg.initData
-        },
+        }),
         body: JSON.stringify({ urls: items, init_data: tg.initData })
       });
       const payload = await response.json();
@@ -2509,9 +2529,9 @@
       if (plan.discount) {
         card.append(elNew("span", "plan__tile-old", String(plan.base_stars) + " ★"));
         card.append(elNew("span", "plan__tile-save", "−" + plan.discount + "%"));
-      } else {
-        card.append(elNew("span", "plan__tile-old", "300 ★ / мес"));
       }
+      // Тариф без скидки: «старая цена» не показывается — она совпадала
+      // с текущей и читалась как нулевая скидка.
       card.append(elNew("span", "plan__tile-note", plan.note));
 
       const button = elNew("button", "btn btn--primary plan__tile-btn", "Купить");
@@ -2630,7 +2650,7 @@
     try {
       const response = await window.fetch(state.apiBase + "/api/subscription", {
         method: "GET",
-        headers: { "X-Telegram-Init-Data": tg.initData }
+        headers: withPromo({ "X-Telegram-Init-Data": tg.initData })
       });
       const payload = await response.json();
       if (payload && payload.ok && payload.subscription) {
@@ -2684,14 +2704,21 @@
     try {
       const response = await window.fetch(state.apiBase + "/api/promo", {
         method: "POST",
-        headers: {
+        headers: withPromo({
           "Content-Type": "application/json",
           "X-Telegram-Init-Data": tg.initData
-        },
+        }),
         body: JSON.stringify({ code, init_data: tg.initData })
       });
       const payload = await response.json();
       if (payload && payload.ok) {
+        if (payload.promo_ticket) {
+          try {
+            window.localStorage.setItem(PROMO_TICKET_KEY, payload.promo_ticket);
+          } catch (_) {
+            /* без хранилища премиум просто не переживёт рестарт */
+          }
+        }
         applySubscription(payload.subscription);
         el.promoNote.textContent = payload.message || "Промокод активирован.";
         el.promoNote.className = "plan__promo-note is-ok";

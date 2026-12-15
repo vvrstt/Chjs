@@ -35,9 +35,13 @@ try:  # запуск и как пакет (uvicorn backend.main:app), и из ba
 except ImportError:  # pragma: no cover
     from payments import PLAN_BY_CODE, base_price, build_payload, plans_for_ui
 try:  # запуск и как пакет (uvicorn backend.main:app), и из backend/
-    from .subscriptions import SubscriptionStore
+    from .subscriptions import PROMOCODES, SubscriptionStore
 except ImportError:  # pragma: no cover
-    from subscriptions import SubscriptionStore
+    from subscriptions import PROMOCODES, SubscriptionStore
+try:  # запуск и как пакет (uvicorn backend.main:app), и из backend/
+    from .tickets import TICKET_HEADER, issue_ticket, verify_ticket
+except ImportError:  # pragma: no cover
+    from tickets import TICKET_HEADER, issue_ticket, verify_ticket
 try:  # запуск и как пакет (uvicorn backend.main:app), и из backend/
     from .security import (
         InitDataError,
@@ -350,7 +354,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_origins=settings.cors_origins,
         allow_credentials=False,
         allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["Content-Type", "X-Telegram-Init-Data", "Authorization"],
+        allow_headers=["Content-Type", "X-Telegram-Init-Data", "Authorization", TICKET_HEADER],
         max_age=86400,
     )
 
@@ -713,6 +717,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
 
+    def _hydrate_promo(user_id: int, raw: str | None) -> None:
+        """Восстанавливает премиум по билету после рестарта сервера.
+
+        Подписки лежат в памяти и переживают деплой только звёздные
+        покупки (getStarTransactions). Билет подписывается секретом
+        от токена бота: подделать его нельзя, а срок внутри абсолютный.
+        """
+        if not raw:
+            return
+        ticket = verify_ticket(
+            raw,
+            user_id=user_id,
+            secret=settings.promo_ticket_secret,
+            promocodes=PROMOCODES,
+        )
+        if ticket is None:
+            return
+        subscriptions.apply_ticket(
+            user_id,
+            promo=ticket["promo"],
+            forever=ticket["forever"],
+            until=ticket["until"],
+        )
+
     def _auth_or_error(request: Request, payload: Any) -> tuple[WebAppAuth | None, JSONResponse | None]:
         """Общая проверка initData для эндпоинтов профиля."""
 
@@ -722,16 +750,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             authorization=request.headers.get("Authorization"),
         )
         try:
-            return (
-                validate_init_data(
-                    init_data,
-                    settings.bot_token,
-                    max_age_seconds=settings.init_data_max_age,
-                ),
-                None,
+            auth = validate_init_data(
+                init_data,
+                settings.bot_token,
+                max_age_seconds=settings.init_data_max_age,
             )
         except InitDataError as exc:
             return None, _error(401, exc.code, exc.message)
+        _hydrate_promo(auth.user_id, request.headers.get(TICKET_HEADER))
+        return auth, None
 
     @app.get("/api/subscription")
     async def subscription_state(request: Request):
@@ -758,10 +785,40 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 retry_after=retry_after,
             )
 
+        # Повторная активация того же кода после рестарта: память пуста,
+        # но билет пользователя всё ещё доказывает, что код уже был им
+        # активирован.
+        normalized = (payload.code or "").strip().lower().lstrip("@")
+        presented = verify_ticket(
+            request.headers.get(TICKET_HEADER),
+            user_id=auth.user_id,
+            secret=settings.promo_ticket_secret,
+            promocodes=PROMOCODES,
+        )
+        if presented is not None and presented["promo"] == normalized:
+            return _error(
+                400,
+                "promo_used",
+                "Этот промокод уже активирован.",
+                subscription=subscriptions.snapshot(auth.user_id),
+            )
+
         success, message, snapshot = subscriptions.redeem(auth.user_id, payload.code)
         if not success:
             return _error(400, "promo_invalid", message, subscription=snapshot)
-        return {"ok": True, "message": message, "subscription": snapshot}
+        ticket = issue_ticket(
+            user_id=auth.user_id,
+            promo=snapshot.get("promo_used") or normalized,
+            forever=bool(snapshot.get("premium_forever")),
+            until=snapshot.get("premium_until"),
+            secret=settings.promo_ticket_secret,
+        )
+        return {
+            "ok": True,
+            "message": message,
+            "subscription": snapshot,
+            "promo_ticket": ticket,
+        }
 
     # -- webhook бота ------------------------------------------------------
 

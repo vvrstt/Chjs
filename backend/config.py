@@ -168,6 +168,19 @@ class Settings:
         return origins
 
     @property
+    def promo_ticket_secret(self) -> str:
+        """Секрет билетов промокода.
+
+        Детерминирован от токена бота (как вебхук-секрет): переживает
+        рестарты контейнера и не хранится в отдельной переменной.
+        """
+        if not self.bot_token:
+            return ""
+        return hmac.new(
+            self.bot_token.encode(), b"chjs-promo-ticket-v1", hashlib.sha256
+        ).hexdigest()
+
+    @property
     def webhook_url(self) -> str | None:
         if not self.render_external_url.startswith("https://"):
             return None
