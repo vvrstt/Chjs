@@ -26,36 +26,36 @@ from backend.subscriptions import SubscriptionStore
 def test_three_plans_with_expected_prices():
     codes = [plan["code"] for plan in PLANS]
     assert codes == ["1m", "3m", "12m"]
-    assert PLAN_BY_CODE["1m"]["stars"] == 100
-    assert PLAN_BY_CODE["3m"]["stars"] == 210
-    assert PLAN_BY_CODE["12m"]["stars"] == 600
+    assert PLAN_BY_CODE["1m"]["stars"] == 300
+    assert PLAN_BY_CODE["3m"]["stars"] == 630
+    assert PLAN_BY_CODE["12m"]["stars"] == 1800
 
 
-def test_month_costs_100_stars():
-    assert STARS_PER_MONTH == 100
+def test_month_costs_300_stars():
+    assert STARS_PER_MONTH == 300
     for plan in PLANS:
-        assert base_price(plan["months"]) == plan["months"] * 100
+        assert base_price(plan["months"]) == plan["months"] * 300
 
 
 def test_three_months_has_30_percent_discount():
     plan = PLAN_BY_CODE["3m"]
     assert plan["discount"] == 30
-    # 300 × 0.7 = 210 — ровно 30 %.
-    assert plan["stars"] == 210
-    assert savings(plan) == 90
+    # 900 × 0.7 = 630 — ровно 30 %.
+    assert plan["stars"] == 630
+    assert savings(plan) == 270
 
 
 def test_year_has_50_percent_discount():
     plan = PLAN_BY_CODE["12m"]
     assert plan["discount"] == 50
-    assert plan["stars"] == 600
-    assert savings(plan) == 600
+    assert plan["stars"] == 1800
+    assert savings(plan) == 1800
 
 
 def test_discounts_per_month_are_ordered():
     per_month = [PLAN_BY_CODE[code]["stars"] / PLAN_BY_CODE[code]["months"] for code in ("1m", "3m", "12m")]
     assert per_month == sorted(per_month, reverse=True)
-    assert per_month[0] == 100
+    assert per_month[0] == 300
 
 
 def test_plan_period_is_30_days_per_month():
@@ -91,7 +91,7 @@ def test_payload_rejects_garbage():
         assert parse_payload(bad) is None, bad
 
 
-def _payment(payload="sub:42:3m:1700000000", amount=210, charge="ch-1"):
+def _payment(payload="sub:42:3m:1700000000", amount=630, charge="ch-1"):
     return SimpleNamespace(
         invoice_payload=payload,
         total_amount=amount,
@@ -105,7 +105,7 @@ def test_purchase_from_successful_payment():
     assert purchase is not None
     assert purchase.user_id == 42
     assert purchase.months == 3
-    assert purchase.stars == 210
+    assert purchase.stars == 630
     assert purchase.charge_id == "ch-1"
 
 
@@ -121,7 +121,7 @@ def test_purchase_rejects_foreign_payload():
     assert purchase_from_payment(_payment(payload="sub:42:24m:1")) is None
 
 
-def _transaction(amount=210, payload="sub:42:3m:1700000000", user_id=42, tid="tx-1"):
+def _transaction(amount=630, payload="sub:42:3m:1700000000", user_id=42, tid="tx-1"):
     return SimpleNamespace(
         id=tid,
         amount=amount,

@@ -297,12 +297,12 @@ def test_plans_for_ui_has_three_stars_tiers():
     from backend.payments import plans_for_ui
 
     plans = {plan["code"]: plan for plan in plans_for_ui()}
-    assert plans["1m"]["stars"] == 100
-    assert plans["3m"]["stars"] == 210 and plans["3m"]["discount"] == 30
-    assert plans["12m"]["stars"] == 600 and plans["12m"]["discount"] == 50
-    # 100 ★ за месяц — базовая ставка, скидка считается от неё.
-    assert plans["3m"]["base_stars"] == 300
-    assert plans["12m"]["saved_stars"] == 600
+    assert plans["1m"]["stars"] == 300
+    assert plans["3m"]["stars"] == 630 and plans["3m"]["discount"] == 30
+    assert plans["12m"]["stars"] == 1800 and plans["12m"]["discount"] == 50
+    # 300 ★ за месяц — базовая ставка, скидка считается от неё.
+    assert plans["3m"]["base_stars"] == 900
+    assert plans["12m"]["saved_stars"] == 1800
 
 
 def test_checkout_payload_is_bound_to_user_and_plan():
@@ -329,7 +329,7 @@ def test_paid_subscription_shows_in_snapshot():
     from backend.subscriptions import SubscriptionStore
 
     store = SubscriptionStore(free_limit=3)
-    _, _, snapshot = store.apply_purchase(5, 12, charge_id="x", plan_code="12m", stars=600)
+    _, _, snapshot = store.apply_purchase(5, 12, charge_id="x", plan_code="12m", stars=1800)
     assert snapshot["is_premium"] is True
     assert snapshot["left"] is None
     assert snapshot["can_buy"] is False

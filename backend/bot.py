@@ -33,6 +33,7 @@ try:  # и как пакет, и при запуске из backend/
     from .payments import (
         PLAN_BY_CODE,
         PLANS,
+        base_price,
         build_payload,
         parse_payload,
         purchase_from_payment,
@@ -41,6 +42,7 @@ except ImportError:  # pragma: no cover
     from payments import (
         PLAN_BY_CODE,
         PLANS,
+        base_price,
         build_payload,
         parse_payload,
         purchase_from_payment,
@@ -56,9 +58,9 @@ SUB_TEXT = (
     "<b>Подписка на Ad Ways</b> ⭐\n\n"
     "Бесплатно — 3 анализа в неделю. С подпиской — без ограничений:\n"
     "любой канал, чат или бот, сколько нужно, плюс история проверок.\n\n"
-    "Месяц — 100 ★. Дольше — дешевле:\n"
-    "• 3 месяца — 210 ★ вместо 300 ★ (−30 %)\n"
-    "• 12 месяцев — 600 ★ вместо 1200 ★ (−50 %)\n\n"
+    "Месяц — 300 ★. Дольше — дешевле:\n"
+    "• 3 месяца — 630 ★ вместо 900 ★ (−30 %)\n"
+    "• 12 месяцев — 1800 ★ вместо 3600 ★ (−50 %)\n\n"
     "Оплата проходит звёздами Telegram. Срок добавляется к текущему."
 )
 
@@ -188,7 +190,7 @@ def build_dispatcher(
                 description=(
                     f"Анализы без ограничений на {plan['months'] * 30} дней. "
                     f"Тариф {plan['stars']} ★"
-                    + (f" вместо {plan['months'] * 100} ★." if plan["discount"] else ".")
+                    + (f" вместо {base_price(plan['months'])} ★." if plan["discount"] else ".")
                 ),
                 payload=build_payload(user_id, plan_code),
                 currency="XTR",

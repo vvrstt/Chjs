@@ -31,9 +31,9 @@ try:  # запуск и как пакет (uvicorn backend.main:app), и из ba
 except ImportError:  # pragma: no cover
     from config import FRONTEND_DIR, Settings, configure_logging
 try:  # запуск и как пакет (uvicorn backend.main:app), и из backend/
-    from .payments import PLAN_BY_CODE, build_payload, plans_for_ui
+    from .payments import PLAN_BY_CODE, base_price, build_payload, plans_for_ui
 except ImportError:  # pragma: no cover
-    from payments import PLAN_BY_CODE, build_payload, plans_for_ui
+    from payments import PLAN_BY_CODE, base_price, build_payload, plans_for_ui
 try:  # запуск и как пакет (uvicorn backend.main:app), и из backend/
     from .subscriptions import SubscriptionStore
 except ImportError:  # pragma: no cover
@@ -687,7 +687,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 description=(
                     f"Анализы без ограничений на {plan['months'] * 30} дней. "
                     f"Тариф {plan['stars']} ★"
-                    + (f" вместо {plan['months'] * 100} ★." if plan["discount"] else ".")
+                    + (f" вместо {base_price(plan['months'])} ★." if plan["discount"] else ".")
                 ),
                 payload=build_payload(auth.user_id, payload.plan),
                 currency="XTR",

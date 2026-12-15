@@ -95,7 +95,7 @@ ready(() => {
       const labels = rows.map((r) => r.querySelector(".ctable__label").textContent);
       check("есть тематика", labels.includes("Тематика"));
       check("есть риск", labels.includes("Риск накрутки"));
-      check("есть цена поста", labels.includes("Пост ≈"));
+      check("есть справедливая цена", labels.includes("Справедливая цена"));
 
       // Лучший охват у Beta (15000)
       const reachRow = rows.find((r) => r.textContent.indexOf("Охват (зрелый)") >= 0);

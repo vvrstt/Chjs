@@ -184,7 +184,9 @@
     compareBusy: false,
     currency: "RUB",
     subscription: null,
+    subscriptionFailed: false,
     plans: null,
+    plansFailed: false,
     batch: null,
     batchBusy: false,
   };
@@ -470,6 +472,7 @@
       );
     }
     if (payload.subscription) applySubscription(payload.subscription);
+    ensureStoreLoaded();
     return payload.data;
   }
 
@@ -1492,7 +1495,10 @@
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
 
-    if (next === "profile") updateProfile();
+    if (next === "profile") {
+      updateProfile();
+      ensureStoreLoaded();
+    }
     if (next === "compare") renderCompare();
     if (next === "home") renderHistory();
   }
@@ -1703,7 +1709,7 @@
       { label: "ER", key: "er_percent", better: "high", format: (v) => (v == null ? "—" : percent(v, 2)) },
       { label: "Риск накрутки", key: "risk_score", better: "low", format: (v) => (v == null ? "—" : v + "/100") },
       { label: "CPM ниши, ₽", key: "cpm_mid", better: null, format: num },
-      { label: "Пост ≈", key: "ad_price_mid", better: null, format: (v) => (v == null ? "—" : num(v) + " ₽") }
+      { label: "Справедливая цена", key: "ad_price_mid", better: null, format: (v) => (v == null ? "—" : num(v) + " ₽") }
     ];
 
     const table = elNew("div", "ctable");
@@ -2273,7 +2279,7 @@
     el.batchSummary.textContent =
       "Готово: " + okCount + " из " + rows.length + (failed ? " · ошибок " + failed : "");
 
-    const head = ["Канал", "Охват", "Цена поста", "Реклама", "CPC", "Риск", "Тренд"];
+    const head = ["Канал", "Охват", "Справедливая цена", "Реклама", "CPC", "Риск", "Тренд"];
     const thead = elNew("thead");
     const headRow = elNew("tr");
     head.forEach((label) => {
@@ -2329,7 +2335,7 @@
   function downloadBatchCsv() {
     const rows = state.batch;
     if (!rows || !rows.length) return;
-    const headers = ["Канал", "Ссылка", "Охват", "Цена mid", "CPM mid", "Реклама %", "Просадка %", "CTR %", "CPC ₽", "Риск", "Тематика", "Тренд %"];
+    const headers = ["Канал", "Ссылка", "Охват", "Справедливая цена", "CPM mid", "Реклама %", "Просадка %", "CTR %", "CPC ₽", "Риск", "Тематика", "Тренд %"];
     const lines = [headers.map(csvCell).join(";")];
     rows.forEach((row) => {
       if (!row.ok) {
@@ -2444,7 +2450,9 @@
         ? "Бесплатно доступно " + limit + " проверки каналов за неделю. С подпиской — без ограничений."
         : "Следующие " + limit + " проверки откроются " + pluralDays(sub.resets_in_seconds) + ". Промокод снимает лимит сразу.";
       el.planQuota.hidden = false;
-      if (el.planPlans) el.planPlans.hidden = false;
+      // Тайлы есть только когда отрисованы: пустой заголовок «Купить
+      // звёздами» без цен выглядел бы сломанным.
+      if (el.planPlans && state.plans) el.planPlans.hidden = false;
       el.planBarFill.style.width = Math.round(((limit - left) / Math.max(1, limit)) * 100) + "%";
       el.planBarFill.className = "plan__bar-fill" + (left ? "" : " is-full");
       el.planQuotaText.textContent = "Использовано " + used + " из " + limit + " · сброс " + pluralDays(sub.resets_in_seconds);
@@ -2467,10 +2475,15 @@
       const payload = await response.json();
       if (payload && payload.ok && Array.isArray(payload.plans)) {
         state.plans = payload.plans;
+        state.plansFailed = false;
         renderPlans(payload.plans);
+      } else {
+        state.plansFailed = true;
       }
     } catch (_) {
-      /* витрина не критична: если не загрузилась, покупка всё равно доступна в боте */
+      // Витрина не критична сама по себе, но пропавший блок покупки
+      // выглядит как баг — отмечаем падение для повторной попытки.
+      state.plansFailed = true;
     }
   }
 
@@ -2497,7 +2510,7 @@
         card.append(elNew("span", "plan__tile-old", String(plan.base_stars) + " ★"));
         card.append(elNew("span", "plan__tile-save", "−" + plan.discount + "%"));
       } else {
-        card.append(elNew("span", "plan__tile-old", "100 ★ / мес"));
+        card.append(elNew("span", "plan__tile-old", "300 ★ / мес"));
       }
       card.append(elNew("span", "plan__tile-note", plan.note));
 
@@ -2620,9 +2633,32 @@
         headers: { "X-Telegram-Init-Data": tg.initData }
       });
       const payload = await response.json();
-      if (payload && payload.ok && payload.subscription) applySubscription(payload.subscription);
+      if (payload && payload.ok && payload.subscription) {
+        state.subscriptionFailed = false;
+        applySubscription(payload.subscription);
+      } else {
+        state.subscriptionFailed = true;
+      }
     } catch (_) {
-      /* тихо: подписка догрузится при первом анализе */
+      // Тихо при открытии: повторная попытка будет после первого анализа
+      // и при входе в профиль (см. ensureStoreLoaded).
+      state.subscriptionFailed = true;
+    }
+  }
+
+  // Открытие приложения на спящем Render: оба запроса могут упасть по сети
+  // (502/503/504), и витрина с подпиской не появятся до перезагрузки страницы.
+  // Догружаем только то, что не получилось, — после первого анализа и при
+  // каждом входе в профиль: к этому моменту инстанс обычно уже проснулся.
+  function ensureStoreLoaded() {
+    if (state.apiBase === null) return;
+    if (state.plansFailed) {
+      state.plansFailed = false;
+      loadPlans();
+    }
+    if (state.subscriptionFailed) {
+      state.subscriptionFailed = false;
+      loadSubscription();
     }
   }
 
