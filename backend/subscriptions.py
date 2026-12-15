@@ -197,6 +197,30 @@ class SubscriptionStore:
         return True, message, plan.snapshot(free_limit=self.free_limit)
 
 
+    def apply_ticket(
+        self,
+        user_id: int,
+        *,
+        promo: str,
+        forever: bool,
+        until: float | None,
+    ) -> None:
+        """Восстанавливает премиум по «билету» после рестарта сервера.
+
+        Срок из билета абсолютный: повторное применение не продлевает
+        период. Уже активный премиум (в т.ч. оплаченный звёздами) не
+        трогаем.
+        """
+        plan = self.get(user_id)
+        if plan.is_premium_at(self._now()):
+            return
+        plan.plan = "premium"
+        plan.promo_used = promo
+        plan.premium_forever = forever
+        plan.premium_until = None if forever else until
+        plan.updated_at = self._now()
+        self._save(plan)
+
     # -- покупка за звёзды -------------------------------------------------
 
     def apply_purchase(self, user_id: int, months: int, *, charge_id: str,

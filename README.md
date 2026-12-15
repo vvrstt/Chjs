@@ -15,7 +15,9 @@ MVP Mini App, который показывает охваты, вовлечён
 > **[docs/SETUP-RU.md](docs/SETUP-RU.md)**. Локальная разработка и отладка —
 > **[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)**. Интерфейс, вкладки и
 > рекламный калькулятор — **[docs/UI-RU.md](docs/UI-RU.md)**. Тематики и
-> CPM — **[docs/THEMES-RU.md](docs/THEMES-RU.md)**. Ниже — краткая версия.
+> CPM — **[docs/THEMES-RU.md](docs/THEMES-RU.md)**. Полный список
+функционала (для штурма и рекламы) —
+**[docs/FUNCTIONALITY-RU.md](docs/FUNCTIONALITY-RU.md)**. Ниже — краткая версия.
 
 ---
 
