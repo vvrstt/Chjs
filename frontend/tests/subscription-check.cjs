@@ -42,9 +42,9 @@ const premiumState = {
 const plansPayload = {
   ok: true,
   plans: [
-    { code: "1m", months: 1, stars: 100, discount: 0, title: "Месяц", short: "1 мес", popular: false, note: "Полный доступ на 30 дней", base_stars: 100, saved_stars: 0, per_month: 100 },
-    { code: "3m", months: 3, stars: 210, discount: 30, title: "3 месяца", short: "3 мес", popular: true, note: "Скидка 30 % · 70 ★ в месяц", base_stars: 300, saved_stars: 90, per_month: 70 },
-    { code: "12m", months: 12, stars: 600, discount: 50, title: "Год", short: "12 мес", popular: false, note: "Скидка 50 % · 50 ★ в месяц", base_stars: 1200, saved_stars: 600, per_month: 50 }
+    { code: "1m", months: 1, stars: 300, discount: 0, title: "Месяц", short: "1 мес", popular: false, note: "Полный доступ на 30 дней", base_stars: 300, saved_stars: 0, per_month: 300 },
+    { code: "3m", months: 3, stars: 630, discount: 30, title: "3 месяца", short: "3 мес", popular: true, note: "Скидка 30 % · 210 ★ в месяц", base_stars: 900, saved_stars: 270, per_month: 210 },
+    { code: "12m", months: 12, stars: 1800, discount: 50, title: "Год", short: "12 мес", popular: false, note: "Скидка 50 % · 150 ★ в месяц", base_stars: 3600, saved_stars: 1800, per_month: 150 }
   ],
   currency: { code: "XTR", label: "звёзды Telegram", symbol: "★" }
 };
@@ -119,11 +119,11 @@ whenReady(win, () => {
     const tiles = [...doc.querySelectorAll(".plan__tile")];
     check("три тарифа", tiles.length === 3);
     const tileText = tiles.map((t) => t.textContent).join(" | ");
-    check("месяц 100 ★", /100/.test(tiles[0].textContent));
-    check("3 месяца 210 ★", /210/.test(tiles[1].textContent));
-    check("год 600 ★", /600/.test(tiles[2].textContent));
+    check("месяц 300 ★", /300/.test(tiles[0].textContent));
+    check("3 месяца 630 ★", /630/.test(tiles[1].textContent));
+    check("год 1800 ★", /1800/.test(tiles[2].textContent));
     check("скидки показаны", /−30%/.test(tileText) && /−50%/.test(tileText));
-    check("старая цена зачёркнута", /1200/.test(tileText));
+    check("старая цена зачёркнута", /3600/.test(tileText));
     check("популярный тариф помечен", tiles[1].className.indexOf("plan__tile--popular") >= 0);
 
     const form = doc.getElementById("promoForm");
@@ -271,8 +271,56 @@ whenReady(win, () => {
                               /Оплачено/i.test(d5.getElementById("plansNote").textContent)
                             );
 
-                            console.log(failed === 0 ? "\nВсе проверки пройдены" : `\nПровалено проверок: ${failed}`);
-                            process.exit(failed === 0 ? 0 : 1);
+                            /* 6. Холодный старт: витрина упала при открытии
+                               (Render спит), догружается при входе в профиль */
+                            let plansCalls = 0;
+                            const win6 = boot({
+                              "https://api.test/api/plans": () => {
+                                plansCalls += 1;
+                                if (plansCalls === 1) {
+                                  return Promise.resolve({
+                                    ok: false,
+                                    status: 503,
+                                    json: () => Promise.resolve({ ok: false })
+                                  });
+                                }
+                                return Promise.resolve({
+                                  ok: true,
+                                  status: 200,
+                                  json: () => Promise.resolve(plansPayload)
+                                });
+                              }
+                            });
+                            whenReady(win6, () => {
+                              setTimeout(() => {
+                                const d6 = win6.document;
+                                check(
+                                  "холодный старт: пустая витрина не показана",
+                                  d6.getElementById("planPlans").hidden
+                                );
+                                // Вход в профиль повторяет упавший запрос.
+                                const profileBtn = d6.querySelector('[data-tab="profile"]');
+                                check("кнопка профиля есть", Boolean(profileBtn));
+                                profileBtn.dispatchEvent(new win6.MouseEvent("click", { bubbles: true }));
+                                setTimeout(() => {
+                                  check(
+                                    "после входа в профиль витрина догружена",
+                                    !d6.getElementById("planPlans").hidden
+                                  );
+                                  check(
+                                    "тайлы появились после повтора",
+                                    d6.querySelectorAll(".plan__tile").length === 3
+                                  );
+                                  check(
+                                    "вкладка профиля открыта",
+                                    !d6.getElementById("viewProfile").hidden
+                                  );
+
+                                  console.log(failed === 0 ? "\nВсе проверки пройдены" : `\nПровалено проверок: ${failed}`);
+                                  process.exit(failed === 0 ? 0 : 1);
+                                }, 300);
+                              }, 250);
+                            });
                           }, 300);
                         }, 250);
                       });
