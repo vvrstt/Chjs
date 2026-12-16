@@ -66,7 +66,7 @@ const payload = {
     ]
   },
   risk: { score: 20, level: "low", label: "Низкий риск", summary: "ок", signals: [], confidence: "high" },
-  chat_quality: null, bot_info: null, notes: [], warnings: []
+  chat_quality: null, notes: [], warnings: []
 };
 
 const win = boot(payload);

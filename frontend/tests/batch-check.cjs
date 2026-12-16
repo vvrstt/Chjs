@@ -9,7 +9,6 @@ const { JSDOM } = require("jsdom");
 const ROOT = path.join(__dirname, "..");
 const html = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
 const historySrc = fs.readFileSync(path.join(ROOT, "history.js"), "utf8");
-const dealsSrc = fs.readFileSync(path.join(ROOT, "deals.js"), "utf8");
 const appSrc = fs.readFileSync(path.join(ROOT, "app.js"), "utf8");
 
 let failed = 0;
@@ -127,7 +126,6 @@ function makeWindow({ handler, subscription } = {}) {
     return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, data: null }) });
   };
   window.eval(historySrc);
-  window.eval(dealsSrc);
   window.eval(appSrc);
   return window;
 }

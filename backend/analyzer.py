@@ -1,4 +1,4 @@
-"""Ядро анализа Telegram-каналов, чатов и ботов.
+"""Ядро анализа Telegram-каналов и чатов.
 
 Модуль намеренно не использует pandas/numpy: все расчёты выполняются на
 стандартной библиотеке (statistics, math) — это критично для бесплатного
@@ -79,7 +79,6 @@ TYPE_LABELS = {
     "channel": "Канал",
     "supergroup": "Супергруппа",
     "group": "Группа",
-    "bot": "Бот",
     "user": "Пользователь",
 }
 
@@ -118,15 +117,6 @@ CAPABILITIES = {
         "has_reach": False,
         "subscriber_label": "Участники",
         "views_label": "Просмотры сообщений",
-    },
-    "bot": {
-        "has_subscribers": False,
-        "has_views": False,
-        "has_reactions": False,
-        "has_er": False,
-        "has_reach": False,
-        "subscriber_label": None,
-        "views_label": None,
     },
     "user": {
         "has_subscribers": False,
@@ -221,7 +211,7 @@ def normalize_target(raw: str) -> dict[str, str]:
 
     value = (raw or "").strip()
     if not value:
-        raise InvalidTargetError("Введите ссылку на канал, чат или бота.")
+        raise InvalidTargetError("Введите ссылку на канал или чат.")
     if len(value) > 512:
         raise InvalidTargetError("Слишком длинная ссылка.")
 
@@ -814,23 +804,6 @@ def _audience_signals(quality: dict[str, Any]) -> list[Signal]:
     return signals
 
 
-def _bot_signals(bot_info: dict[str, Any], entity: dict[str, Any]) -> list[Signal]:
-    signals = _flag_signals(entity)
-    description = (bot_info.get("description") or entity.get("description") or "").strip()
-    if not description:
-        signals.append(
-            _signal(
-                "bot_no_description",
-                "У бота нет описания",
-                "Пустое описание и отсутствие команд — признак одноразового "
-                "или спам-бота. Само по себе не доказывает накрутку.",
-                8,
-                "low",
-            )
-        )
-    return signals
-
-
 def _build_risk(
     signals: list[Signal],
     *,
@@ -877,8 +850,6 @@ def _build_risk(
 
 
 def _confidence_for(kind: str, stats: dict[str, Any] | None, quality: dict[str, Any] | None) -> str:
-    if kind in ("bot", "user"):
-        return "low"
     if kind in ("supergroup", "group"):
         sampled = (quality or {}).get("participants_sampled") or 0
         messages = (quality or {}).get("messages_sampled") or 0
@@ -1063,12 +1034,11 @@ class TelegramAnalyzer:
                 result = await self._analyze_group(target, entity, is_basic_group=True)
             elif isinstance(entity, User):
                 if entity.bot:
-                    result = await self._analyze_bot(target, entity)
-                else:
-                    result = await self._analyze_user(target, entity)
+                    raise InvalidTargetError("Боты не поддерживаются. Проверьте канал или чат.")
+                result = await self._analyze_user(target, entity)
             else:
                 raise TargetNotFoundError(
-                    "Не удалось определить тип ресурса. Поддерживаются каналы, чаты и боты."
+                    "Не удалось определить тип ресурса. Поддерживаются каналы и чаты."
                 )
 
             result["analysis_ms"] = round((time.monotonic() - started_at) * 1000)
@@ -1261,7 +1231,6 @@ class TelegramAnalyzer:
             "ad": ad,
             "risk": risk,
             "chat_quality": quality,
-            "bot_info": None,
             "notes": notes,
             "warnings": self._entity_warnings(entity_payload),
         }
@@ -1328,63 +1297,11 @@ class TelegramAnalyzer:
             "ad": None,
             "risk": risk,
             "chat_quality": quality,
-            "bot_info": None,
             "notes": notes,
             "warnings": self._entity_warnings(entity_payload),
         }
 
-    # -- bots & users ------------------------------------------------------
-
-    async def _analyze_bot(self, target: dict[str, str], entity: User) -> dict[str, Any]:
-        about = ""
-        bot_info: dict[str, Any] = {"commands": [], "description": ""}
-        try:
-            full = await self.client(GetFullUserRequest(entity))
-            about = (getattr(full, "about", None) or "").strip()
-            raw_bot_info = getattr(full, "bot_info", None)
-            if raw_bot_info is not None:
-                description = (getattr(raw_bot_info, "description", None) or "").strip()
-                commands = []
-                for command in (getattr(raw_bot_info, "commands", None) or [])[:20]:
-                    commands.append(
-                        {
-                            "command": getattr(command, "command", ""),
-                            "description": getattr(command, "description", "") or "",
-                        }
-                    )
-                bot_info = {"commands": commands, "description": description or about}
-        except errors.RPCError:
-            logger.info("GetFullUser недоступен для бота %s", target["key"])
-
-        entity_payload = self._entity_payload(
-            kind="bot", entity=entity, about=about, subscribers=None
-        )
-        signals = _bot_signals(bot_info, entity_payload)
-        risk = _build_risk(signals, confidence="low")
-
-        notes = [
-            "Telegram не раскрывает ботам и сторонним клиентам внутреннюю статистику "
-            "(количество пользователей, сообщений, просмотров). Оценка ограничена публичными данными.",
-            "Скоринг накрутки для ботов носит справочный характер: проверяйте репутацию "
-            "и отзывы, а не только эти метрики.",
-        ]
-        return {
-            "input": target["display"],
-            "cached": False,
-            "analyzed_at": _iso_now(),
-            "cache_ttl_seconds": self._cache_ttl,
-            "entity": entity_payload,
-            "capabilities": _capabilities("bot"),
-            "stats": None,
-            "period": None,
-            "theme": None,
-            "ad": None,
-            "risk": risk,
-            "chat_quality": None,
-            "bot_info": bot_info,
-            "notes": notes,
-            "warnings": self._entity_warnings(entity_payload),
-        }
+    # -- users -------------------------------------------------------------
 
     async def _analyze_user(self, target: dict[str, str], entity: User) -> dict[str, Any]:
         about = ""
@@ -1409,9 +1326,8 @@ class TelegramAnalyzer:
             "ad": None,
             "risk": None,
             "chat_quality": None,
-            "bot_info": None,
             "notes": [
-                "Это обычный пользователь, а не канал/чат/бот. Скоринг накрутки "
+                "Это обычный пользователь, а не канал/чат. Скоринг накрутки "
                 "для личных аккаунтов не рассчитывается.",
                 "Показаны только публичные поля профиля.",
             ],
@@ -1457,7 +1373,6 @@ class TelegramAnalyzer:
             "stats": None,
             "risk": risk,
             "chat_quality": None,
-            "bot_info": None,
             "notes": notes,
             "warnings": ["Приватный ресурс: статистика постов и аудитории недоступна."],
         }

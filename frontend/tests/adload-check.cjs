@@ -54,7 +54,7 @@ const payload = {
     disclaimer: "Ориентир для торга."
   },
   risk: { score: 30, level: "low", label: "Низкий риск", summary: "ок", signals: [], confidence: "high" },
-  chat_quality: null, bot_info: null, notes: [], warnings: []
+  chat_quality: null, notes: [], warnings: []
 };
 
 function boot(data) {

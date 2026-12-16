@@ -34,7 +34,7 @@ for (const selector of [".notice {", ".loading {", ".status-pill {"]) {
 // 3. В разметке стартовые состояния скрыты.
 const dom = new JSDOM(fs.readFileSync(path.join(ROOT, "index.html"), "utf8"));
 const doc = dom.window.document;
-for (const id of ["errorBox", "loading", "result", "audienceCard", "botCard", "notesCard"]) {
+for (const id of ["errorBox", "loading", "result", "audienceCard", "notesCard"]) {
   const node = doc.getElementById(id);
   check(`#${id} есть в разметке`, Boolean(node));
   check(`#${id} скрыт при загрузке`, Boolean(node) && node.hasAttribute("hidden"));

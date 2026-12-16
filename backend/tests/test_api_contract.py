@@ -94,7 +94,6 @@ def test_response_has_all_documented_fields(monkeypatch):
         "ad",
         "risk",
         "chat_quality",
-        "bot_info",
         "notes",
         "warnings",
     ):
@@ -167,36 +166,22 @@ def test_chat_response_has_no_er_and_no_ad(monkeypatch):
     assert result["theme"] is not None
 
 
-def test_bot_response_has_null_metrics(monkeypatch):
+def test_bot_is_rejected(monkeypatch):
+    """Бот как цель анализа больше не поддерживается — отклоняем сразу."""
+    from backend.analyzer import InvalidTargetError
+    from telethon.tl.types import User
+
     analyzer = make_analyzer()
 
-    class FakeBot:
-        id = 3
-        first_name = "Бот"
-        username = "bot"
-        bot = True
-        verified = False
-        scam = False
-        fake = False
-        restricted = False
-        left = False
-        photo = None
+    async def fake_resolve(target):
+        return User(id=3, first_name="Бот", username="bot", bot=True), None
 
-    class FakeClient:
-        def __call__(self, request):
-            raise errors.RPCError(request, "нет данных")
-
-    analyzer.client = FakeClient()
-    result = asyncio.run(analyzer._analyze_bot({"key": "bot", "display": "@bot"}, FakeBot()))
-
-    assert result["capabilities"]["has_views"] is False
-    assert result["stats"] is None
-    assert result["period"] is None
-    assert result["theme"] is None
-    assert result["ad"] is None
+    monkeypatch.setattr(analyzer, "_resolve", fake_resolve)
+    with pytest.raises(InvalidTargetError):
+        asyncio.run(analyzer._analyze({"key": "bot", "display": "@bot"}))
 
 
-@pytest.mark.parametrize("kind", ["channel", "supergroup", "group", "bot", "user"])
+@pytest.mark.parametrize("kind", ["channel", "supergroup", "group", "user"])
 def test_capabilities_shape_is_stable(kind):
     caps = _capabilities(kind)
     for key in ("has_subscribers", "has_views", "has_reactions", "has_er", "has_reach", "subscriber_label", "views_label"):

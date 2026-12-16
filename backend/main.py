@@ -342,7 +342,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(
         title="Ad Ways — Telegram anti-fraud analyzer",
-        description="MVP-анализатор Telegram-каналов, чатов и ботов с оценкой накрутки.",
+        description="MVP-анализатор Telegram-каналов и чатов с оценкой накрутки.",
         version="1.0.0",
         lifespan=lifespan,
         docs_url="/docs",

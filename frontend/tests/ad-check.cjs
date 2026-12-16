@@ -58,7 +58,7 @@ const payload = {
     disclaimer: "Ориентир для торга, а не приговор: цена зависит от формата, нативности, эксклюзивности и сезона. Просмотры ≠ уникальные люди."
   },
   risk: { score: 25, level: "low", label: "Низкий риск", summary: "ок", signals: [], confidence: "high" },
-  chat_quality: null, bot_info: null, notes: [], warnings: []
+  chat_quality: null, notes: [], warnings: []
 };
 
 const win = boot(payload);

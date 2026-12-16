@@ -91,24 +91,6 @@
     batchSummary: $("batchSummary"),
     batchTable: $("batchTable"),
     batchCsvBtn: $("batchCsvBtn"),
-    dealsCard: $("dealsCard"),
-    dealsBadge: $("dealsBadge"),
-    dealsSummary: $("dealsSummary"),
-    dealsSpent: $("dealsSpent"),
-    dealsEarned: $("dealsEarned"),
-    dealsRoi: $("dealsRoi"),
-    dealsAvgCpm: $("dealsAvgCpm"),
-    dealForm: $("dealForm"),
-    dealChannel: $("dealChannel"),
-    dealDate: $("dealDate"),
-    dealPrice: $("dealPrice"),
-    dealViews: $("dealViews"),
-    dealConversions: $("dealConversions"),
-    dealRevenue: $("dealRevenue"),
-    dealSubmit: $("dealSubmit"),
-    dealsClearBtn: $("dealsClearBtn"),
-    dealsNote: $("dealsNote"),
-    dealsList: $("dealsList"),
     potVerdict: $("potVerdict"),
     potDisclaimer: $("potDisclaimer"),
     periodCard: $("periodCard"),
@@ -123,9 +105,6 @@
     audienceCard: $("audienceCard"),
     audienceMeta: $("audienceMeta"),
     audienceBars: $("audienceBars"),
-    botCard: $("botCard"),
-    botDescription: $("botDescription"),
-    botCommands: $("botCommands"),
     notesCard: $("notesCard"),
     notesList: $("notesList"),
     footerMeta: $("footerMeta"),
@@ -135,9 +114,7 @@
     bottomnav: $("bottomnav"),
     viewHome: $("viewHome"),
     viewCompare: $("viewCompare"),
-    viewCatalog: $("viewCatalog"),
     viewProfile: $("viewProfile"),
-    catalogBackBtn: $("catalogBackBtn"),
 
     // История проверок
     historyBlock: $("historyBlock"),
@@ -200,11 +177,10 @@
   const FALLBACK_CTR = 1.2;
   const POTENTIAL_KEY = "chjs_potential_prefs_v1";
 
-  const TABS = ["home", "compare", "catalog", "profile"];
+  const TABS = ["home", "compare", "profile"];
   const TAB_TITLES = {
     home: "Главная",
     compare: "Сравнение",
-    catalog: "Каталог",
     profile: "Профиль"
   };
   const COMPARE_KEY = "chjs_compare_v1";
@@ -698,7 +674,6 @@
     renderPeriod(data);
     renderStats(data);
     renderAudience(data.chat_quality);
-    renderBot(data.bot_info, data.entity);
     renderNotes(data);
     rememberAnalysis(data);
 
@@ -1212,7 +1187,7 @@
     if (stats.avg_forwards != null) {
       grid.push(metric("Репосты", num(stats.avg_forwards, stats.avg_forwards < 10 ? 1 : 0), "в среднем на пост", null));
     }
-    if (stats.avg_comments != null && entity.type !== "bot") {
+    if (stats.avg_comments != null) {
       grid.push(metric("Комментарии", num(stats.avg_comments, stats.avg_comments < 10 ? 1 : 0), "в среднем на пост", null));
     }
     if (stats.posts_per_day != null) {
@@ -1415,32 +1390,6 @@
     return wrap;
   }
 
-  function renderBot(botInfo, entity) {
-    if (!botInfo || entity.type !== "bot") {
-      el.botCard.hidden = true;
-      return;
-    }
-    el.botCard.hidden = false;
-    const description = botInfo.description || entity.description || "Описание ботом не задано.";
-    el.botDescription.textContent = description;
-
-    const commands = botInfo.commands || [];
-    el.botCommands.replaceChildren();
-    if (commands.length) {
-      commands.forEach((item) => {
-        const li = elNew("li");
-        const cmd = elNew("code", "", "/" + item.command);
-        li.append(cmd);
-        if (item.description) {
-          li.append(document.createTextNode(item.description));
-        }
-        el.botCommands.append(li);
-      });
-    } else {
-      el.botCommands.append(elNew("li", "", "Команды бота не опубликованы."));
-    }
-  }
-
   function renderNotes(data) {
     const notes = (data.notes || []).slice();
     (data.warnings || []).forEach((warning) => notes.unshift(warning));
@@ -1483,7 +1432,6 @@
 
     el.viewHome.hidden = next !== "home";
     el.viewCompare.hidden = next !== "compare";
-    el.viewCatalog.hidden = next !== "catalog";
     el.viewProfile.hidden = next !== "profile";
 
     [el.tabs, el.bottomnav].forEach((nav) => {
@@ -1533,10 +1481,6 @@
         switchTab(button.dataset.tab);
       });
     });
-
-    if (el.catalogBackBtn) {
-      el.catalogBackBtn.addEventListener("click", () => switchTab("home"));
-    }
 
     window.addEventListener("hashchange", () => {
       const tab = currentTabFromHash();
@@ -1977,177 +1921,6 @@
       el.profileNote.textContent =
         "Откройте приложение из бота в Telegram — тогда здесь появятся ваши данные.";
     }
-  }
-
-  /* ------------------------------------------------------------------ */
-  /* Журнал закупок: личная CRM в localStorage                          */
-  /* ------------------------------------------------------------------ */
-
-  function dealsStore() {
-    return window.ChjsDeals || null;
-  }
-
-  function setDealsNote(text, tone) {
-    if (!el.dealsNote) return;
-    el.dealsNote.textContent = text || "";
-    el.dealsNote.className = "deals__note" + (tone ? " is-" + tone : "");
-  }
-
-  function renderDeals() {
-    const store = dealsStore();
-    if (!store || !el.dealsList) return;
-
-    const items = store.read();
-    el.dealsBadge.textContent = items.length + " " + plural(items.length, ["сделка", "сделки", "сделок"]);
-    el.dealsClearBtn.hidden = items.length === 0;
-
-    if (!items.length) {
-      el.dealsSummary.hidden = true;
-      el.dealsList.replaceChildren(
-        elNew("p", "deals__empty", "Пока пусто. Внесите первое размещение — и сервис будет напоминать, что было в прошлый раз.")
-      );
-      return;
-    }
-
-    const totals = store.summary(items);
-    el.dealsSummary.hidden = false;
-    el.dealsSpent.textContent = num(totals.spent) + " ₽";
-    el.dealsEarned.textContent = num(totals.earned) + " ₽";
-    el.dealsRoi.textContent = totals.roi == null ? "—" : (totals.roi > 0 ? "+" : "") + totals.roi + "%";
-    el.dealsRoi.className = totals.roi == null ? "" : totals.roi >= 0 ? "deals__good" : "deals__bad";
-    const cpmValues = items
-      .map((deal) => store.economics(deal).cpm)
-      .filter((value) => value != null);
-    el.dealsAvgCpm.textContent = cpmValues.length
-      ? num(Math.round(cpmValues.reduce((sum, v) => sum + v, 0) / cpmValues.length)) + " ₽"
-      : "—";
-
-    const rows = items.map((deal) => {
-      const eco = store.economics(deal);
-      const row = elNew("div", "deals__item");
-
-      const head = elNew("div", "deals__item-head");
-      head.append(elNew("strong", "deals__item-title", deal.title || deal.key));
-      const statusText = eco.status === "profitable" ? "окупилось" : eco.status === "loss" ? "убыток" : "без выручки";
-      head.append(
-        elNew(
-          "span",
-          "deals__item-status deals__item-status--" + eco.status,
-          statusText
-        )
-      );
-      row.append(head);
-
-      const meta = [];
-      if (deal.price_rub) meta.push("заплатили " + num(deal.price_rub) + " ₽");
-      if (deal.views) meta.push("охват " + compact(deal.views));
-      if (eco.cpm != null) meta.push("CPM факт " + num(Math.round(eco.cpm)) + " ₽");
-      if (deal.conversions) meta.push("переходов " + num(deal.conversions));
-      if (eco.cpc != null) meta.push("CPC " + num(eco.cpc) + " ₽");
-      if (eco.profit != null) meta.push("прибыль " + (eco.profit >= 0 ? "+" : "") + num(eco.profit) + " ₽");
-      if (eco.roi != null) meta.push("ROI " + (eco.roi > 0 ? "+" : "") + eco.roi + "%");
-      row.append(elNew("p", "deals__item-meta", meta.join(" · ") || "нет данных"));
-
-      if (deal.published_at || deal.note) {
-        row.append(
-          elNew("p", "deals__item-sub", [deal.published_at, deal.note].filter(Boolean).join(" · "))
-        );
-      }
-
-      const actions = elNew("div", "deals__item-actions");
-      const repeat = elNew("button", "deals__link", "Проверить канал");
-      repeat.type = "button";
-      repeat.addEventListener("click", () => {
-        // Удобный переход: из журнала сразу в анализ этого канала.
-        switchTab("home");
-        const input = el.input;
-        if (input) {
-          input.value = deal.key;
-          input.dispatchEvent(new Event("input", { bubbles: true }));
-        }
-        if (el.form) {
-          el.form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-        }
-      });
-      actions.append(repeat);
-
-      const del = elNew("button", "deals__link deals__link--bad", "Удалить");
-      del.type = "button";
-      del.addEventListener("click", () => {
-        store.remove(deal.id);
-        renderDeals();
-        setDealsNote("Сделка удалена.", null);
-      });
-      actions.append(del);
-      row.append(actions);
-      return row;
-    });
-
-    el.dealsList.replaceChildren(...rows);
-  }
-
-  function submitDeal(event) {
-    if (event) event.preventDefault();
-    const store = dealsStore();
-    if (!store) return;
-
-    const channel = (el.dealChannel.value || "").trim();
-    const price = Number(el.dealPrice.value);
-    if (!channel) {
-      setDealsNote("Укажите канал — @username или ссылку.", "bad");
-      el.dealChannel.focus();
-      return;
-    }
-    if (!price || price <= 0) {
-      setDealsNote("Укажите, сколько заплатили за размещение.", "bad");
-      el.dealPrice.focus();
-      return;
-    }
-
-    const record = store.add({
-      key: channel,
-      title: channel.replace(/^https?:\/\/t\.me\//, "").replace(/^@/, ""),
-      price_rub: price,
-      views: Number(el.dealViews.value) || null,
-      conversions: Number(el.dealConversions.value) || null,
-      revenue_rub: Number(el.dealRevenue.value) || null,
-      published_at: el.dealDate.value || new Date().toISOString().slice(0, 10)
-    });
-
-    if (!record) {
-      setDealsNote("Не удалось сохранить сделку.", "bad");
-      return;
-    }
-
-    el.dealForm.reset();
-    el.dealDate.value = new Date().toISOString().slice(0, 10);
-    renderDeals();
-    const eco = store.economics(record);
-    setDealsNote(
-      eco.cpm != null
-        ? "Сделка сохранена: CPM факт " + num(Math.round(eco.cpm)) + " ₽."
-        : "Сделка сохранена.",
-      "ok"
-    );
-    haptic("success");
-  }
-
-  function bindDeals() {
-    if (!el.dealsCard) return;
-    if (el.dealDate && !el.dealDate.value) {
-      el.dealDate.value = new Date().toISOString().slice(0, 10);
-    }
-    if (el.dealForm) el.dealForm.addEventListener("submit", submitDeal);
-    if (el.dealsClearBtn) {
-      el.dealsClearBtn.addEventListener("click", () => {
-        const store = dealsStore();
-        if (!store) return;
-        store.clear();
-        renderDeals();
-        setDealsNote("Журнал очищен.", null);
-      });
-    }
-    renderDeals();
   }
 
   /* ------------------------------------------------------------------ */
@@ -3016,7 +2789,6 @@
     bindPlans();
     bindCsv();
     bindBatch();
-    bindDeals();
     renderBotName();
     loadSubscription();
     loadPlans();

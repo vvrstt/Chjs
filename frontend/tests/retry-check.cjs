@@ -23,7 +23,7 @@ const payload = {
   entity: { title: "Тест", username: "chan", type: "channel", type_label: "Канал", subscribers: 1000 },
   stats: { posts_analyzed: 10, posts_with_views: 10, avg_views: 500, median_views: 500, er_percent: 50, views_series: [1, 2, 3, 4] },
   risk: { score: 5, level: "low", label: "Низкий", summary: "ок", signals: [], confidence: "high" },
-  chat_quality: null, bot_info: null, notes: [], warnings: []
+  chat_quality: null, notes: [], warnings: []
 };
 
 function makeWindow(responses) {

@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light dark" />
   <meta name="theme-color" content="#2481cc" />
   <title>Ad Ways — проверка Telegram-каналов</title>
-  <meta name="description" content="Анализ Telegram-каналов, чатов и ботов: охваты, ER, качество аудитории и риск накрутки." />
+  <meta name="description" content="Анализ Telegram-каналов и чатов: охваты, ER, качество аудитории и риск накрутки." />
   <!-- Telegram WebApp SDK -->
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <link rel="stylesheet" href="style.css" />
@@ -42,10 +42,6 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/></svg>
         <span>Сравнение</span>
       </button>
-      <button type="button" class="tab" data-tab="catalog">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="7" rx="2"/><rect x="14" y="4" width="7" height="7" rx="2"/><rect x="3" y="15" width="7" height="7" rx="2"/><rect x="14" y="15" width="7" height="7" rx="2"/></svg>
-        <span>Каталог</span>
-      </button>
       <button type="button" class="tab" data-tab="profile">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 21c.8-4 3.9-6.5 7.5-6.5s6.7 2.5 7.5 6.5"/></svg>
         <span>Профиль</span>
@@ -56,7 +52,7 @@
       <!-- ------------------------------- ГЛАВНАЯ ------------------------------- -->
       <section class="tab-view" id="viewHome">
         <section class="search-card" aria-label="Проверка ссылки">
-          <label class="search-card__label" for="targetInput">Ссылка на канал, чат или бота</label>
+          <label class="search-card__label" for="targetInput">Ссылка на канал или чат</label>
           <form class="search" id="searchForm" autocomplete="off" novalidate>
             <div class="search__field">
               <svg class="search__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
@@ -91,7 +87,6 @@
           <div class="chips" id="chips" aria-label="Примеры">
             <button type="button" class="chip" data-target="@durov">@durov</button>
             <button type="button" class="chip" data-target="@telegram">@telegram</button>
-            <button type="button" class="chip" data-target="@BotFather">@BotFather</button>
           </div>
         </section>
 
@@ -289,15 +284,6 @@
             <div class="bars" id="audienceBars"></div>
           </section>
 
-          <!-- Данные бота -->
-          <section class="card bot-card" id="botCard" hidden>
-            <div class="card__head">
-              <h3>Данные бота</h3>
-            </div>
-            <p class="bot-card__description" id="botDescription"></p>
-            <ul class="commands" id="botCommands"></ul>
-          </section>
-
           <!-- Заметки -->
           <section class="card notes" id="notesCard" hidden>
             <div class="card__head">
@@ -409,22 +395,6 @@
         </section>
       </section>
 
-      <!-- ------------------------------- КАТАЛОГ ------------------------------- -->
-      <section class="tab-view" id="viewCatalog" hidden>
-        <div class="soon">
-          <div class="soon__art" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="3" y="4" width="7" height="7" rx="2"/><rect x="14" y="4" width="7" height="7" rx="2"/>
-              <rect x="3" y="15" width="7" height="7" rx="2"/><rect x="14" y="15" width="7" height="7" rx="2"/>
-            </svg>
-          </div>
-          <span class="badge badge--accent">Скоро</span>
-          <h2>Каталог каналов</h2>
-          <p>Соберём каталог проверенных каналов и чатов с фильтрами по тематике, охвату и риску накрутки — как в каталогах бирж, только с честными метриками.</p>
-          <button type="button" class="btn btn--ghost" id="catalogBackBtn">Вернуться на главную</button>
-        </div>
-      </section>
-
       <!-- ------------------------------- ПРОФИЛЬ ------------------------------- -->
       <section class="tab-view" id="viewProfile" hidden>
         <article class="card profile" id="profileCard">
@@ -437,60 +407,6 @@
           </div>
           <div class="hero__meta" id="profileMeta"></div>
           <p class="profile__note" id="profileNote">Откройте приложение из бота в Telegram — тогда здесь появятся ваши данные.</p>
-        </article>
-
-        <article class="card deals" id="dealsCard">
-          <div class="card__head">
-            <h3>Журнал закупок</h3>
-            <span class="badge badge--neutral" id="dealsBadge">0 сделок</span>
-          </div>
-          <p class="deals__intro">
-            Личная история размещений: сколько отдали, сколько пришло.
-            Хранится только на этом устройстве — на сервер не уходит.
-          </p>
-
-          <div class="deals__summary" id="dealsSummary" hidden>
-            <div class="deals__stat"><span id="dealsSpent">—</span><small>потрачено</small></div>
-            <div class="deals__stat"><span id="dealsEarned">—</span><small>вернулось</small></div>
-            <div class="deals__stat"><span id="dealsRoi">—</span><small>ROI</small></div>
-            <div class="deals__stat"><span id="dealsAvgCpm">—</span><small>CPM факт</small></div>
-          </div>
-
-          <form class="deals__form" id="dealForm" autocomplete="off">
-            <div class="deals__grid">
-              <label class="deals__field">
-                <span class="deals__label">Канал</span>
-                <input id="dealChannel" class="deals__input" type="text" placeholder="@username" maxlength="128" spellcheck="false" />
-              </label>
-              <label class="deals__field">
-                <span class="deals__label">Дата поста</span>
-                <input id="dealDate" class="deals__input" type="date" />
-              </label>
-              <label class="deals__field">
-                <span class="deals__label">Заплатили, ₽</span>
-                <input id="dealPrice" class="deals__input" type="number" inputmode="numeric" min="0" step="100" placeholder="0" />
-              </label>
-              <label class="deals__field">
-                <span class="deals__label">Охват поста</span>
-                <input id="dealViews" class="deals__input" type="number" inputmode="numeric" min="0" step="100" placeholder="0" />
-              </label>
-              <label class="deals__field">
-                <span class="deals__label">Переходов</span>
-                <input id="dealConversions" class="deals__input" type="number" inputmode="numeric" min="0" step="1" placeholder="необязательно" />
-              </label>
-              <label class="deals__field">
-                <span class="deals__label">Заработали, ₽</span>
-                <input id="dealRevenue" class="deals__input" type="number" inputmode="numeric" min="0" step="100" placeholder="необязательно" />
-              </label>
-            </div>
-            <div class="deals__actions">
-              <button type="submit" class="btn btn--primary" id="dealSubmit">Добавить сделку</button>
-              <button type="button" class="btn btn--ghost btn--sm" id="dealsClearBtn" hidden>Очистить</button>
-            </div>
-            <p class="deals__note" id="dealsNote" role="status" aria-live="polite"></p>
-          </form>
-
-          <div class="deals__list" id="dealsList"></div>
         </article>
 
         <article class="card plan" id="planCard">
@@ -551,10 +467,6 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/></svg>
       <span>Сравнение</span>
     </button>
-    <button type="button" class="bottomnav__item" data-tab="catalog">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="7" rx="2"/><rect x="14" y="4" width="7" height="7" rx="2"/><rect x="3" y="15" width="7" height="7" rx="2"/><rect x="14" y="15" width="7" height="7" rx="2"/></svg>
-      <span>Каталог</span>
-    </button>
     <button type="button" class="bottomnav__item" data-tab="profile">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 21c.8-4 3.9-6.5 7.5-6.5s6.7 2.5 7.5 6.5"/></svg>
       <span>Профиль</span>
@@ -563,7 +475,6 @@
 
   <script src="config.js"></script>
   <script src="history.js"></script>
-  <script src="deals.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

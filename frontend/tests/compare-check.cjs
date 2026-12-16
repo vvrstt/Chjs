@@ -27,7 +27,7 @@ function makePayload({ username, title, subscribers, reach, er, risk, cpm, price
     theme: { label: "Крипта / трейдинг", confidence: 0.8, matches: 30, total_posts: 50, cpm_multiplier: 2.8, cpm: { low: cpm * 0.65, mid: cpm, high: cpm * 1.35 } },
     ad: { reach_estimate: reach, price: { low: price * 0.65, mid: price, high: price * 1.35 }, cpm: { low: cpm * 0.65, mid: cpm, high: cpm * 1.35 }, reach_per_1000_subscribers: Math.round((reach / subscribers) * 1000), disclaimer: "x" },
     risk: { score: risk, level: "low", label: "Низкий", summary: "ок", signals: [], confidence: "high" },
-    chat_quality: null, bot_info: null, notes: [], warnings: []
+    chat_quality: null, notes: [], warnings: []
   };
 }
 

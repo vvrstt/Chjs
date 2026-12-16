@@ -21,10 +21,10 @@ const dom = new JSDOM(html, { url: "https://vvrstt.github.io/Chjs/" });
 const doc = dom.window.document;
 
 // --- Разметка вкладок ------------------------------------------------------
-for (const id of ["viewHome", "viewCompare", "viewCatalog", "viewProfile"]) {
+for (const id of ["viewHome", "viewCompare", "viewProfile"]) {
   check(`#${id} есть в разметке`, Boolean(doc.getElementById(id)));
 }
-const views = ["viewHome", "viewCompare", "viewCatalog", "viewProfile"].map((id) => doc.getElementById(id));
+const views = ["viewHome", "viewCompare", "viewProfile"].map((id) => doc.getElementById(id));
 check("только одна вкладка видима при старте", views.filter((node) => !node.hasAttribute("hidden")).length === 1);
 check("стартовая вкладка — главная", !doc.getElementById("viewHome").hasAttribute("hidden"));
 
@@ -32,8 +32,8 @@ for (const navId of ["tabs", "bottomnav"]) {
   const nav = doc.getElementById(navId);
   check(`#${navId} есть в разметке`, Boolean(nav));
   const tabs = nav ? [...nav.querySelectorAll("[data-tab]")].map((b) => b.dataset.tab) : [];
-  check(`#${navId} содержит 4 вкладки`, tabs.length === 4);
-  check(`#${navId} порядок вкладок`, tabs.join(",") === "home,compare,catalog,profile");
+  check(`#${navId} содержит 3 вкладки`, tabs.length === 3);
+  check(`#${navId} порядок вкладок`, tabs.join(",") === "home,compare,profile");
 }
 
 // --- Нижнее меню не должно перекрывать контент ----------------------------

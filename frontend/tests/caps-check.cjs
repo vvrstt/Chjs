@@ -77,7 +77,7 @@ const chatPayload = {
   chat_quality: { available: true, participants_sampled: 100, no_photo_percent: 10, no_photo_count: 10,
     no_username_percent: 10, no_username_count: 10, deleted_percent: 1, deleted_count: 1,
     bots_percent: 1, bots_count: 1, author_diversity_percent: 40, distinct_authors: 40 },
-  bot_info: null, notes: [], warnings: []
+  notes: [], warnings: []
 };
 
 const channelPayload = {
@@ -89,7 +89,7 @@ const channelPayload = {
   entity: { title: "Тестовый канал", username: "chan", type: "channel", type_label: "Канал", subscribers: 50000, participants: null },
   stats: { ...baseStats, avg_views: 12000, median_views: 11000, er_percent: 24 },
   risk: baseRisk,
-  chat_quality: null, bot_info: null, notes: [], warnings: []
+  chat_quality: null, notes: [], warnings: []
 };
 
 const win = boot(chatPayload);
