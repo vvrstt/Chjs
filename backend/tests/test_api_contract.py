@@ -240,9 +240,9 @@ def test_ad_exposes_auto_ctr_from_theme(monkeypatch):
     theme_cpm = result["theme"]["cpm"]
     assert theme_cpm["low"] >= crypto["low"]
     assert theme_cpm["high"] <= crypto["high"]
-    # Обе границы справочника снижены на 30%: это цена сделки, а не прайс.
-    assert crypto["high"] == round(4800 * 0.7 / 10) * 10
-    assert crypto["low"] == round(2000 * 0.7 / 10) * 10
+    # Цены уже рыночные (TeleTarget), доп. скидка не применяется.
+    assert crypto["high"] == 520
+    assert crypto["low"] == 220
 
 
 def test_theme_cayload_more_than_humor(monkeypatch):

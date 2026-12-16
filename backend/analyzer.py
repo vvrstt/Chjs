@@ -386,6 +386,37 @@ def _iso_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
+_CYRILLIC_RE = re.compile(r"[а-яё]", re.IGNORECASE)
+_LATIN_RE = re.compile(r"[a-z]", re.IGNORECASE)
+
+
+def _text_language(text: str) -> str | None:
+    """'ru'/'en'/'other' по соотношению кириллицы и латиницы, иначе None."""
+    cyr = len(_CYRILLIC_RE.findall(text or ""))
+    lat = len(_LATIN_RE.findall(text or ""))
+    total = cyr + lat
+    if total == 0:
+        return None
+    if cyr / total >= 0.5:
+        return "ru"
+    if lat / total >= 0.7:
+        return "en"
+    return "other"
+
+
+def _language_distribution(samples: list[str | None]) -> dict[str, float] | None:
+    """Доли языков (в %) по списку текстов. None, если определить не удалось."""
+    counts: dict[str, int] = {}
+    for sample in samples:
+        lang = _text_language(sample or "")
+        if lang:
+            counts[lang] = counts.get(lang, 0) + 1
+    total = sum(counts.values())
+    if not total:
+        return None
+    return {k: round(v / total * 100, 1) for k, v in counts.items()}
+
+
 def _safe_date(value: datetime | None) -> datetime | None:
     if value is None:
         return None
@@ -884,6 +915,7 @@ class TelegramAnalyzer:
         cache_size: int = 100,
         request_timeout: int = 45,
         window_days: int = WINDOW_DAYS,
+        concurrency: int = 2,
     ) -> None:
         # Потолок на случай очень частых каналов: 300 постов ≈ 6 запросов
         # истории. При 90 днях и 5 постах в день лимита хватает с запасом.
@@ -896,7 +928,16 @@ class TelegramAnalyzer:
         )
         self._cache_ttl = cache_ttl
         self._locks: dict[str, asyncio.Lock] = {}
-        self._semaphore = asyncio.Semaphore(3)
+        self._semaphore = asyncio.Semaphore(max(1, min(int(concurrency), 6)))
+        # shortcut: кулдаун после FloodWait живёт в памяти процесса и сбрасывается при рестарте — при нескольких воркерах выносить в общее хранилище.
+        self._cooldown_until = 0.0
+        # История охватов для мониторинга живёт в памяти процесса (как и кэш)
+        # и сбрасывается при рестарте сервера — осознанное ограничение.
+        # shortcut: 500 записей в памяти, при >500 чистить по старейшей — при росте пользователей перейти на внешнее хранилище.
+        self._history: dict[str, dict[str, Any]] = {}
+        # Username участников чатов из последней проверки — для пересечения аудитории.
+        # shortcut: до 200 чатов в памяти, при переполнении полная очистка — при росте пользователей перейти на внешнее хранилище.
+        self._participant_usernames: dict[str, set[str]] = {}
         self._started = False
 
         self.client = TelegramClient(
@@ -990,6 +1031,15 @@ class TelegramAnalyzer:
                 return dict(cached, cached=True)
 
             async with self._semaphore:
+                # Глобальный кулдаун после FloodWait — не долбим Telegram повторно.
+                if self._cooldown_until and time.monotonic() < self._cooldown_until:
+                    wait = max(1, int(self._cooldown_until - time.monotonic()) + 1)
+                    raise AnalyzerError(
+                        f"Telegram ограничил частоту запросов. Повторите через {_wait_human(wait)}.",
+                        code="flood_wait",
+                        http_status=429,
+                        retry_after=wait,
+                    )
                 try:
                     result = await asyncio.wait_for(
                         self._analyze(target), timeout=self.request_timeout
@@ -1002,6 +1052,25 @@ class TelegramAnalyzer:
                         retry_after=30,
                     ) from exc
 
+                reach = self._reach_of(result)
+                if reach:
+                    prev = self._history.get(key)
+                    if prev and prev.get("reach"):
+                        change = round((reach - prev["reach"]) / prev["reach"] * 100, 1)
+                        result["monitoring"] = {
+                            "prev_reach": prev["reach"],
+                            "prev_analyzed_at": prev.get("at"),
+                            "change_percent": change,
+                        }
+                    self._history[key] = {"reach": reach, "at": _iso_now()}
+                    if len(self._history) > 500:
+                        # shortcut: 500 записей в памяти, при >500 чистить по старейшей — при росте пользователей перейти на внешнее хранилище.
+                        oldest = min(
+                            self._history,
+                            key=lambda item: self._history[item].get("at") or "",
+                        )
+                        del self._history[oldest]
+
             self._cache[key] = result
             logger.info(
                 "Проанализировано %s: тип=%s, риск=%s, сигналов=%s",
@@ -1011,6 +1080,15 @@ class TelegramAnalyzer:
                 len(result["risk"]["signals"]) if result.get("risk") else 0,
             )
             return dict(result, cached=False)
+
+    def participant_usernames(self, key: str) -> set[str] | None:
+        """Сет username участников чата, собранный при последней проверке (или None)."""
+        return self._participant_usernames.get(key)
+
+    def _reach_of(self, result: dict[str, Any]) -> int | None:
+        ad = result.get("ad") or {}
+        period = result.get("period") or {}
+        return ad.get("reach_estimate") or period.get("mature_median_views") or None
 
     def cache_info(self) -> dict[str, int]:
         return {
@@ -1046,6 +1124,7 @@ class TelegramAnalyzer:
 
         except errors.FloodWaitError as exc:
             logger.warning("FloodWait: %s сек для %s", exc.seconds, target["key"])
+            self._cooldown_until = time.monotonic() + int(exc.seconds)
             raise AnalyzerError(
                 f"Telegram ограничил частоту запросов. Повторите через "
                 f"{_wait_human(exc.seconds)}.",
@@ -1194,6 +1273,38 @@ class TelegramAnalyzer:
             signals += _slice_signals(period)
 
         theme = self._build_theme(entity_payload, posts)
+        quality = None
+        if kind == "supergroup":
+            quality = await self._collect_chat_quality(target, entity, posts)
+            lang_top = quality.get("lang_top")
+            lang_dist = quality.get("lang_distribution")
+            language: dict[str, Any] = {
+                "source": "participants",
+                "top": lang_top,
+                "top_share": lang_dist.get(lang_top) if lang_top and lang_dist else None,
+                "detail": lang_dist,
+                "sampled": quality.get("participants_sampled"),
+            }
+            if quality.get("available"):
+                signals += _audience_signals(quality)
+            elif quality.get("reason"):
+                notes.append(quality["reason"])
+        else:
+            samples = [entity_payload.get("title") or "", entity_payload.get("description") or ""] + [
+                p.get("text") or "" for p in posts
+            ]
+            dist = _language_distribution(samples)
+            language = {
+                "source": "text",
+                "top": None,
+                "top_share": None,
+                "detail": dist,
+                "sampled": None,
+            }
+            if dist:
+                top = max(dist, key=dist.get)
+                language["top"] = top
+                language["top_share"] = dist[top]
         ad = self._build_ad(theme=theme, period=period, subscribers=subscribers) if kind == "channel" else None
         # Рекламная загрузка и охват именно рекламных постов: закупщику
         # важнее «сколько даст реклама», чем медиана по всему каналу.
@@ -1206,14 +1317,6 @@ class TelegramAnalyzer:
                 "Тематику определить не удалось: посты не дали явных совпадений. "
                 "Цена рекламы посчитана по средней нише."
             )
-
-        quality = None
-        if kind == "supergroup":
-            quality = await self._collect_chat_quality(target, entity, posts)
-            if quality.get("available"):
-                signals += _audience_signals(quality)
-            elif quality.get("reason"):
-                notes.append(quality["reason"])
 
         confidence = _confidence_for(kind, stats, quality)
         risk = _build_risk(signals, confidence=confidence, no_stats=not stats.get("posts_with_views"))
@@ -1228,6 +1331,7 @@ class TelegramAnalyzer:
             "stats": stats,
             "period": period,
             "theme": theme,
+            "language": language,
             "ad": ad,
             "risk": risk,
             "chat_quality": quality,
@@ -1269,6 +1373,15 @@ class TelegramAnalyzer:
         quality = await self._collect_chat_quality(target, entity, posts)
         if not quality.get("available") and quality.get("reason"):
             notes.append(quality["reason"])
+        lang_top = quality.get("lang_top")
+        lang_dist = quality.get("lang_distribution")
+        language = {
+            "source": "participants",
+            "top": lang_top,
+            "top_share": lang_dist.get(lang_top) if lang_top and lang_dist else None,
+            "detail": lang_dist,
+            "sampled": quality.get("participants_sampled"),
+        }
 
         signals = _flag_signals(entity_payload)
         signals += _audience_signals(quality)
@@ -1294,6 +1407,7 @@ class TelegramAnalyzer:
             "stats": stats,
             "period": period,
             "theme": theme,
+            "language": language,
             "ad": None,
             "risk": risk,
             "chat_quality": quality,
@@ -1762,6 +1876,11 @@ class TelegramAnalyzer:
             )
             if kind == "channel" and subscribers:
                 stats["er_percent"] = round(mean_views / subscribers * 100, 2)
+                # Эвристика «мёртвых» подписчиков: живой канал обычно имеет ER 25–40%.
+                # Если ER ниже, часть подписчиков не видит посты — оцениваем их долю.
+                reference_er = 30.0
+                inactive = max(0.0, min(100.0, (1.0 - stats["er_percent"] / reference_er) * 100.0))
+                stats["inactive_subscribers_percent"] = round(inactive, 1)
 
         if median_views > 0:
             stats["max_to_median"] = round(max(views) / median_views, 2)
@@ -1788,6 +1907,8 @@ class TelegramAnalyzer:
             "deleted_percent": None,
             "bots_count": 0,
             "bots_percent": None,
+            "lang_top": None,
+            "lang_distribution": None,
             "messages_sampled": len(posts),
             "distinct_authors": 0,
             "author_diversity_percent": None,
@@ -1829,6 +1950,7 @@ class TelegramAnalyzer:
         no_username = 0
         deleted = 0
         bots = 0
+        lang_counts: dict[str, int] = {}
         for user in users:
             photo = getattr(user, "photo", None)
             if photo is None or type(photo).__name__ == "UserProfilePhotoEmpty":
@@ -1842,6 +1964,33 @@ class TelegramAnalyzer:
                 deleted += 1
             if getattr(user, "bot", False):
                 bots += 1
+            code = (getattr(user, "lang_code", None) or "").strip().lower()
+            if code:
+                bucket = "ru" if code.startswith("ru") else "en" if code.startswith("en") else "other"
+                lang_counts[bucket] = lang_counts.get(bucket, 0) + 1
+
+        usernames: set[str] = set()
+        for user in users:
+            if getattr(user, "bot", False) or getattr(user, "deleted", False):
+                continue
+            username = getattr(user, "username", None)
+            if username:
+                usernames.add(username)
+            for item in getattr(user, "usernames", None) or []:
+                alias = getattr(item, "username", None)
+                if alias:
+                    usernames.add(alias)
+        if len(self._participant_usernames) > 200:
+            self._participant_usernames.clear()
+        self._participant_usernames[target["key"]] = usernames
+
+        lang_total = sum(lang_counts.values())
+        lang_distribution = (
+            {k: round(v / lang_total * 100, 1) for k, v in lang_counts.items()}
+            if lang_total
+            else None
+        )
+        lang_top = max(lang_counts, key=lang_counts.get) if lang_counts else None
 
         quality.update(
             {
@@ -1855,6 +2004,8 @@ class TelegramAnalyzer:
                 "deleted_percent": round(deleted / sampled * 100, 1),
                 "bots_count": bots,
                 "bots_percent": round(bots / sampled * 100, 1),
+                "lang_top": lang_top,
+                "lang_distribution": lang_distribution,
             }
         )
         return quality

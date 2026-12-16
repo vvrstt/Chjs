@@ -56,13 +56,17 @@ PAYMENTS_READY = True
 
 SUB_TEXT = (
     "<b>Подписка на Ad Ways</b> ⭐\n\n"
-    "Бесплатно — 3 анализа в неделю. С подпиской — без ограничений:\n"
+    "Бесплатно — {free} анализов в неделю. С подпиской — без ограничений:\n"
     "любой канал или чат, сколько нужно, плюс история проверок.\n\n"
     "Месяц — 300 ★. Дольше — дешевле:\n"
     "• 3 месяца — 630 ★ вместо 900 ★ (−30 %)\n"
     "• 12 месяцев — 1800 ★ вместо 3600 ★ (−50 %)\n\n"
     "Оплата проходит звёздами Telegram. Срок добавляется к текущему."
 )
+
+def sub_text(free: int) -> str:
+    return SUB_TEXT.format(free=free)
+
 
 START_TEXT = (
     "<b>Ad Ways — проверка Telegram-каналов и чатов</b>\n\n"
@@ -85,7 +89,7 @@ BRAND_DESCRIPTION = (
     "Ad Ways — проверка Telegram-каналов перед закупкой рекламы.\n\n"
     "Отправьте боту ссылку на канал или чат или откройте Mini App: "
     "охваты, ER, тематика, рекламная загрузка, качество аудитории и риск накрутки по шкале 0–100.\n\n"
-    "Бесплатно — 3 проверки в неделю, с подпиской — без ограничений."
+    "Бесплатно — проверки в неделю, с подпиской — без ограничений."
 )
 
 # Что Telegram реально хранит как имя бота. Заполняется при старте:
@@ -111,6 +115,7 @@ HELP_TEXT = (
 
 def build_dispatcher(
     webapp_url: str,
+    free_limit: int = 20,
     on_purchase: Callable[[Any], tuple[bool, str]] | None = None,
 ) -> Dispatcher:
     """Роутер с /start, /help и покупкой подписки за звёзды.
@@ -158,12 +163,12 @@ def build_dispatcher(
 
     @router.message(Command("subscribe"))
     async def handle_subscribe(message: Message) -> None:
-        await message.answer(SUB_TEXT, reply_markup=sub_keyboard())
+        await message.answer(sub_text(free_limit), reply_markup=sub_keyboard())
 
     @router.callback_query(F.data == "sub:menu")
     async def handle_sub_menu(callback: CallbackQuery) -> None:
         await callback.answer()
-        await callback.message.answer(SUB_TEXT, reply_markup=sub_keyboard())
+        await callback.message.answer(sub_text(free_limit), reply_markup=sub_keyboard())
 
     @router.callback_query(F.data == "sub:close")
     async def handle_sub_close(callback: CallbackQuery) -> None:

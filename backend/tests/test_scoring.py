@@ -7,6 +7,8 @@ from backend.analyzer import (
     TelegramAnalyzer,
     _audience_signals,
     _build_risk,
+    _language_distribution,
+    _text_language,
     _post_signals,
     _signal,
     _slice_signals,
@@ -363,3 +365,46 @@ def test_window_days_clamped():
         api_id=1, api_hash="0" * 32, session_string="", window_days=1
     )
     assert analyzer.window_days == 7
+
+
+# --- язык аудитории, неактивные подписчики, мониторинг охвата --------------
+
+
+def test_text_language_ru_en_other():
+    assert _text_language("Привет мир") == "ru"
+    assert _text_language("Hello world") == "en"
+    assert _text_language("12345") is None
+    assert _text_language("") is None
+    # Смешанный текст: кириллицы больше половины — по преобладанию "ru".
+    assert _text_language("привет hello") == "ru"
+
+
+def test_language_distribution():
+    dist = _language_distribution(["Привет", "Hello", "Привет"])
+    assert dist == {"ru": 66.7, "en": 33.3}
+    assert _language_distribution([]) is None
+
+
+def test_inactive_subscribers_from_stats():
+    analyzer = make_analyzer()
+    posts = posts_from_views([1000] * 10)
+    stats = analyzer._build_stats(posts, 50_000, "channel")
+    assert stats["er_percent"] == 2.0
+    assert stats["inactive_subscribers_percent"] == 93.3
+    group_stats = analyzer._build_stats(posts, 50_000, "group")
+    assert "inactive_subscribers_percent" not in group_stats
+
+
+def test_inactive_subscribers_clamped_to_zero_for_high_er():
+    analyzer = make_analyzer()
+    posts = posts_from_views([4000] * 10)
+    stats = analyzer._build_stats(posts, 10_000, "channel")
+    assert stats["er_percent"] == 40.0
+    assert stats["inactive_subscribers_percent"] == 0.0
+
+
+def test_reach_of_prefers_ad_then_period():
+    analyzer = make_analyzer()
+    assert analyzer._reach_of({"ad": {"reach_estimate": 100}}) == 100
+    assert analyzer._reach_of({"period": {"mature_median_views": 200}}) == 200
+    assert analyzer._reach_of({}) is None

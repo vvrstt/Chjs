@@ -33,13 +33,13 @@ def test_taxonomy_has_market_categories():
         assert 0 < item["low"] < item["high"], item["code"]
 
 
-def test_prices_discounted_by_30_percent():
-    """Справочник — это запрошенные цены; реальные сделки ниже на 30%."""
+def test_no_extra_market_discount():
+    """Цены уже рыночные (TeleTarget), доп. скидка не применяется — только округление до десятков."""
 
     for item in CATEGORIES:
-        assert apply_market_discount(item["high"]) == round(item["high"] * 0.7 / 10) * 10
-        assert apply_market_discount(item["low"]) == round(item["low"] * 0.7 / 10) * 10
-    assert MARKET_DISCOUNT == 0.7
+        assert apply_market_discount(item["high"]) == round(item["high"] / 10) * 10
+        assert apply_market_discount(item["low"]) == round(item["low"] / 10) * 10
+    assert MARKET_DISCOUNT == 1.0
 
 
 def test_every_category_has_stems():
@@ -49,19 +49,19 @@ def test_every_category_has_stems():
 
 def test_market_order_trash_cheaper_than_news_cheaper_than_crypto():
     by_code = {item["code"]: cpm_mid(item) for item in CATEGORIES}
-    # Юмор — самая дешёвая ниша из справочника. Трэш/18+ дешевле среднего,
+    # Игры — самая дешёвая ниша по данным TeleTarget. Трэш/18+ дешевле среднего,
     # но не «самый дешёвый»: серый трафик сам по себе не обесценивает рекламу.
-    assert by_code["humor"] == min(by_code.values())
+    assert by_code["games"] == min(by_code.values())
     assert by_code["trash"] < by_code["news"]
     assert by_code["humor"] < by_code["news"] < by_code["it"]
-    assert by_code["it"] < by_code["business"] < by_code["crypto"]
-    assert by_code["crypto"] < by_code["realty"] < by_code["law"]
+    assert by_code["it"] < by_code["business"]
+    assert by_code["crypto"] < by_code["invest"] < by_code["realty"] < by_code["law"]
 
 
 def test_price_list_bounds_are_sane():
     """Каждый диапазон — из справочника: low < high, порядок величин реальный."""
     for item in CATEGORIES:
-        assert 100 <= item["low"] < item["high"] <= 8500, item["code"]
+        assert 30 <= item["low"] < item["high"] <= 1500, item["code"]
         assert (item["high"] - item["low"]) / item["high"] < 0.85, item["code"]
 
 
@@ -83,7 +83,7 @@ def test_classify_humor_is_cheap():
         texts=["Смешные коты", "Прикол дня"],
     )
     assert result.code == "humor"
-    assert result.cpm_high <= 400  # дешёвая ниша: 450 × 0.7 ≈ 320 ₽
+    assert result.cpm_high <= 150  # дешёвая ниша: 140 ₽ (без доп. скидки)
 
 
 def test_classify_realty_is_expensive():
@@ -93,8 +93,8 @@ def test_classify_realty_is_expensive():
         texts=["Квартиры в новостройках", "Ипотека под 6%"],
     )
     assert result.code == "realty"
-    assert result.cpm_low >= 2450  # 3500 × 0.7
-    assert result.cpm_mid >= 3500
+    assert result.cpm_low >= 450  # 450 ₽ (без доп. скидки)
+    assert result.cpm_mid >= 750  # (450 + 1050) / 2
 
 
 def test_classify_unknown_channel_returns_no_label():
@@ -137,15 +137,15 @@ def test_cpm_range_crypto_above_median():
 
 
 def test_cpm_range_matches_price_list():
-    """Диапазоны — справочник минус 30% по обеим границам."""
+    """Диапазоны — рыночные цены TeleTarget без доп. скидки."""
     crypto = cpm_range("crypto")
-    assert crypto["low"] == 1400  # 2000 × 0.7
-    assert crypto["mid"] == 2380
-    assert crypto["high"] == apply_market_discount(4800)
+    assert crypto["low"] == 220
+    assert crypto["mid"] == 370
+    assert crypto["high"] == 520
     law = cpm_range("law")
-    assert law["low"] == 2800  # 4000 × 0.7
-    assert law["mid"] == 4375  # (2800 + 5950) / 2
-    assert law["high"] == apply_market_discount(8500)
+    assert law["low"] == 500
+    assert law["mid"] == 850  # (500 + 1200) / 2
+    assert law["high"] == 1200
 
 
 def test_auto_ctr_follows_niche_demand():
@@ -163,7 +163,7 @@ def test_build_theme_uses_posts_and_description():
     posts = [{"text": "Биткоин вырос"}, {"text": "Альткоины падают"}]
     theme = analyzer._build_theme(entity, posts)
     assert theme["code"] == "crypto"
-    assert theme["cpm"]["mid"] > 1000
+    assert theme["cpm"]["mid"] > 300
     assert theme["total_posts"] == 2
 
 

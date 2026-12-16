@@ -37,6 +37,7 @@
     heroDescription: $("heroDescription"),
     heroMeta: $("heroMeta"),
     shareBtn: $("shareBtn"),
+    shortlistBtn: $("shortlistBtn"),
     retryBtn: $("retryBtn"),
     riskCard: $("riskCard"),
     riskBadge: $("riskBadge"),
@@ -91,6 +92,13 @@
     batchSummary: $("batchSummary"),
     batchTable: $("batchTable"),
     batchCsvBtn: $("batchCsvBtn"),
+    shortlistBlock: $("shortlistBlock"),
+    shortlistToggle: $("shortlistToggle"),
+    shortlistBody: $("shortlistBody"),
+    shortlistFilters: $("shortlistFilters"),
+    shortlistList: $("shortlistList"),
+    shortlistEmpty: $("shortlistEmpty"),
+    shortlistCsvBtn: $("shortlistCsvBtn"),
     potVerdict: $("potVerdict"),
     potDisclaimer: $("potDisclaimer"),
     periodCard: $("periodCard"),
@@ -134,6 +142,8 @@
     compareErrorTitle: $("compareErrorTitle"),
     compareErrorText: $("compareErrorText"),
     compareErrorClose: $("compareErrorClose"),
+    overlapBtn: $("overlapBtn"),
+    overlapResult: $("overlapResult"),
 
     // Профиль
     profileAvatar: $("profileAvatar"),
@@ -166,6 +176,7 @@
     plansFailed: false,
     batch: null,
     batchBusy: false,
+    shortlistFilter: "all",
   };
 
   // Курсы — грубые ориентиры, чтобы пересчитать валюту. Обновляются вручную
@@ -184,6 +195,12 @@
     profile: "Профиль"
   };
   const COMPARE_KEY = "chjs_compare_v1";
+  const SHORTLIST_KEY = "chjs_shortlist_v1";
+  const SHORTLIST_LIMIT = 100;
+  const SHORTLIST_STATUSES = { checked: "Проверен", bought: "Куплен", rejected: "Отказ" };
+  const SHORTLIST_FILTERS = [{ key: "all", label: "Все" }].concat(
+    Object.keys(SHORTLIST_STATUSES).map((key) => ({ key, label: SHORTLIST_STATUSES[key] }))
+  );
   // Билет промокода переживает рестарт Render: подписки на сервере лежат
   // в памяти, а билет (подписанный сервером) хранится здесь и шлётся
   // назад в X-Promo-Ticket — премиум восстанавливается без повторного
@@ -515,8 +532,16 @@
         return "Сессия TELETHON_SESSION устарела — обновите её на Render.";
       case "analyzer_unavailable":
         return "Telegram-клиент на сервере не подключён. Проверьте переменные окружения.";
-      case "weekly_limit_reached":
-        return "Бесплатные 3 проверки в неделю закончились. Откройте «Профиль» и введите промокод — премиум снимает лимит.";
+      case "weekly_limit_reached": {
+        const limit = state.subscription && state.subscription.free_limit;
+        if (limit) {
+          return (
+            "Бесплатные " + limit + " " + plural(limit, ["проверка", "проверки", "проверок"]) +
+            " в неделю закончились. Откройте «Профиль» и введите промокод — премиум снимает лимит."
+          );
+        }
+        return "Недельный лимит бесплатных проверок исчерпан. Откройте «Профиль» и введите промокод — премиум снимает лимит.";
+      }
       case "promo_invalid":
         return "Проверьте код: он чувствителен к регистру только в мелочах — попробуйте ещё раз в «Профиле».";
       case "not_found":
@@ -675,6 +700,7 @@
     renderStats(data);
     renderAudience(data.chat_quality);
     renderNotes(data);
+    syncShortlistBtn();
     rememberAnalysis(data);
 
     if (tg && tg.BackButton) {
@@ -1086,11 +1112,35 @@
     el.periodTrend.className = "period__trend period__trend--" + trend.direction;
   }
 
+  function monitoringText(data) {
+    const mon = data && data.monitoring;
+    if (!mon || mon.change_percent == null) return "";
+    const change = Number(mon.change_percent);
+    const abs = Math.abs(change).toString().replace(".", ",");
+    const changeText =
+      change > 0 ? "вырос на " + abs + "%" : change < 0 ? "упал на " + abs + "%" : "изменился на 0%";
+    return (
+      "С прошлой проверки охват " + changeText +
+      " · данные в памяти — сбрасываются при перезапуске сервера"
+    );
+  }
+
   function renderPeriod(data) {
     const period = data.period;
     if (!el.periodCard) return;
+    const monText = monitoringText(data);
+    // Мониторинг показываем даже без срезов (группы, старые ответы).
     if (!period || !period.slices || !period.slices.length) {
-      el.periodCard.hidden = true;
+      if (monText) {
+        el.periodCard.hidden = false;
+        el.periodMeta.textContent = "";
+        el.periodSlices.replaceChildren();
+        renderTrend(null);
+        el.periodNote.textContent = monText;
+        el.periodNote.hidden = false;
+      } else {
+        el.periodCard.hidden = true;
+      }
       return;
     }
     el.periodCard.hidden = false;
@@ -1143,6 +1193,7 @@
     if (period.truncated_by_limit) {
       bits.push("В окне больше постов, чем разрешает лимит Telegram, — взяты последние");
     }
+    if (monText) bits.push(monText);
     el.periodNote.textContent = bits.join(" · ");
     el.periodNote.hidden = false;
   }
@@ -1208,6 +1259,36 @@
     if (stats.cv_percent != null) {
       const tone = stats.cv_percent < 8 ? "bad" : stats.cv_percent < 15 ? "warn" : "ok";
       grid.push(metric("Стабильность охвата", percent(stats.cv_percent), "коэф. вариации (CV)", null, tone));
+    }
+    const language = data.language;
+    if (language && language.top) {
+      const share = language.top_share != null ? Number(language.top_share) : null;
+      const value =
+        String(language.top).toUpperCase() +
+        (share != null ? " " + percent(share, Number.isInteger(share) ? 0 : 1) : "");
+      const tile = metric(
+        language.source === "participants" ? "Язык аудитории" : "Язык контента",
+        value,
+        null,
+        null
+      );
+      if (language.detail) {
+        tile.title = Object.entries(language.detail)
+          .sort((a, b) => b[1] - a[1])
+          .map(([code, part]) => code + " " + part + "%")
+          .join(", ");
+      }
+      grid.push(tile);
+    }
+    if (stats.inactive_subscribers_percent != null) {
+      grid.push(
+        metric(
+          "Неактивные подписчики (оценка)",
+          percent(stats.inactive_subscribers_percent),
+          "по доле просмотров от подписчиков",
+          null
+        )
+      );
     }
 
     const series = stats.views_series || [];
@@ -1467,7 +1548,10 @@
       updateProfile();
       ensureStoreLoaded();
     }
-    if (next === "compare") renderCompare();
+    if (next === "compare") {
+      renderCompare();
+      renderShortlist();
+    }
     if (next === "home") renderHistory();
   }
 
@@ -1843,8 +1927,349 @@
       el.compareErrorClose.addEventListener("click", clearCompareError);
     }
 
+    if (el.overlapBtn) el.overlapBtn.addEventListener("click", runOverlap);
+
     loadCompare();
     renderCompare();
+  }
+
+  function compareTarget(item) {
+    if (item.username) return "@" + item.username;
+    const key = String(item.key || "");
+    if (key.startsWith("+")) return "https://t.me/+" + key.slice(1);
+    if (key.startsWith("@")) return key;
+    return key;
+  }
+
+  async function runOverlap() {
+    if (!el.overlapResult) return;
+    if (state.apiBase === null) {
+      el.overlapResult.hidden = false;
+      el.overlapResult.textContent = "Сервер не настроен.";
+      return;
+    }
+    const items = state.compare.slice(0, 2);
+    if (items.length < 2) {
+      el.overlapResult.hidden = false;
+      el.overlapResult.textContent = "Добавьте два канала для сравнения.";
+      return;
+    }
+    if (!tg || !tg.initData) {
+      el.overlapResult.hidden = false;
+      el.overlapResult.textContent = "Пересечение аудитории доступно внутри Telegram.";
+      return;
+    }
+    const targetA = compareTarget(items[0]);
+    const targetB = compareTarget(items[1]);
+    el.overlapResult.hidden = false;
+    el.overlapResult.textContent = "Считаем пересечение…";
+    if (el.overlapBtn) el.overlapBtn.disabled = true;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    try {
+      const response = await window.fetch(state.apiBase + "/api/overlap", {
+        method: "POST",
+        headers: withPromo({
+          "Content-Type": "application/json",
+          "X-Telegram-Init-Data": tg.initData
+        }),
+        body: JSON.stringify({
+          a: targetA,
+          b: targetB,
+          init_data: tg.initData
+        }),
+        signal: controller.signal
+      });
+      let payload = null;
+      try {
+        payload = await response.json();
+      } catch (_) {
+        payload = null;
+      }
+      if (!response.ok || !payload || !payload.ok) {
+        const error = (payload && payload.error) || {};
+        el.overlapResult.textContent =
+          error.message || "Не удалось посчитать пересечение (HTTP " + response.status + ").";
+        return;
+      }
+      if (!payload.available) {
+        el.overlapResult.textContent = payload.reason || "Пересечение недоступно для этих каналов.";
+        return;
+      }
+      el.overlapResult.textContent =
+        "Пересечение " + targetA + " ↔ " + targetB + ": ≈ " +
+        String(payload.overlap_percent).replace(".", ",") + "% (общих " + payload.shared + ")" +
+        (payload.note ? " · " + payload.note : "");
+      haptic("success");
+    } catch (err) {
+      el.overlapResult.textContent =
+        err && err.name === "AbortError"
+          ? "Сервер не ответил за 20 секунд. Попробуйте ещё раз."
+          : "Сервер не ответил. Проверьте соединение и попробуйте ещё раз.";
+    } finally {
+      clearTimeout(timer);
+      if (el.overlapBtn) el.overlapBtn.disabled = false;
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Шорт-лист / медиаплан                                              */
+  /* ------------------------------------------------------------------ */
+
+  function loadShortlist() {
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem(SHORTLIST_KEY) || "[]");
+      return Array.isArray(parsed)
+        ? parsed.filter((item) => item && typeof item === "object" && item.key)
+        : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function saveShortlist(list) {
+    const clean = (Array.isArray(list) ? list : []).slice(0, SHORTLIST_LIMIT);
+    try {
+      window.localStorage.setItem(SHORTLIST_KEY, JSON.stringify(clean));
+    } catch (_) {
+      /* приватный режим */
+    }
+    return clean;
+  }
+
+  function addToShortlist(entry) {
+    if (!entry || !entry.key) return loadShortlist();
+    const list = loadShortlist();
+    const prev = list.find((item) => item.key === entry.key);
+    const record = {
+      key: entry.key,
+      username: entry.username != null ? entry.username : null,
+      title: entry.title || entry.username || entry.key,
+      type: entry.type != null ? entry.type : null,
+      subscribers: entry.subscribers != null ? entry.subscribers : null,
+      reach: entry.reach != null ? entry.reach : null,
+      price_mid: entry.price_mid != null ? entry.price_mid : null,
+      risk_score: entry.risk_score != null ? entry.risk_score : null,
+      status: prev && SHORTLIST_STATUSES[prev.status] ? prev.status : entry.status || "checked",
+      added_at: entry.added_at || new Date().toISOString()
+    };
+    const rest = list.filter((item) => item.key !== entry.key);
+    rest.unshift(record);
+    return saveShortlist(rest);
+  }
+
+  function setShortlistStatus(key, status) {
+    if (!SHORTLIST_STATUSES[status]) return loadShortlist();
+    const list = loadShortlist().map((item) =>
+      item.key === key ? Object.assign({}, item, { status }) : item
+    );
+    saveShortlist(list);
+    return list;
+  }
+
+  function removeFromShortlist(key) {
+    const list = loadShortlist().filter((item) => item.key !== key);
+    saveShortlist(list);
+    return list;
+  }
+
+  function shortlistEntry(data) {
+    if (!data) return null;
+    const entity = data.entity || {};
+    const ad = data.ad || {};
+    const period = data.period || {};
+    const risk = data.risk || {};
+    const price = ad.price || {};
+    const rawKey = entity.username || data.input || entity.title || "";
+    let key = history
+      ? history.normalizeKey(rawKey)
+      : String(rawKey).trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^t\.me\//, "").replace(/^@/, "");
+    if (key.startsWith("invite:")) key = "+" + key.slice(7);
+    if (!key) return null;
+    const subscribers = entity.subscribers != null ? entity.subscribers : entity.participants;
+    return {
+      key,
+      username: entity.username || null,
+      title: entity.title || "Без названия",
+      type: entity.type || null,
+      subscribers: subscribers != null ? subscribers : null,
+      reach: ad.reach_estimate != null ? ad.reach_estimate : period.mature_median_views != null ? period.mature_median_views : null,
+      price_mid: price.mid != null ? price.mid : null,
+      risk_score: risk.score != null ? risk.score : null,
+      added_at: new Date().toISOString()
+    };
+  }
+
+  function syncShortlistBtn() {
+    if (!el.shortlistBtn) return;
+    const entry = shortlistEntry(state.current);
+    if (!entry) {
+      el.shortlistBtn.disabled = true;
+      el.shortlistBtn.textContent = "В список";
+      return;
+    }
+    const saved = loadShortlist().some((item) => item.key === entry.key);
+    el.shortlistBtn.disabled = false;
+    el.shortlistBtn.textContent = saved ? "В списке ✓" : "В список";
+  }
+
+  function saveCurrentToShortlist() {
+    const entry = shortlistEntry(state.current);
+    if (!entry) return;
+    addToShortlist(entry);
+    syncShortlistBtn();
+    renderShortlist();
+    haptic("success");
+  }
+
+  function renderShortlist() {
+    if (!el.shortlistList) return;
+    const all = loadShortlist();
+    const active = state.shortlistFilter || "all";
+    const items = active === "all" ? all : all.filter((item) => item.status === active);
+
+    if (el.shortlistFilters) {
+      el.shortlistFilters.replaceChildren(
+        ...SHORTLIST_FILTERS.map((filter) => {
+          const button = elNew("button", "chip" + (filter.key === active ? " is-active" : ""), filter.label);
+          button.type = "button";
+          button.dataset.filter = filter.key;
+          return button;
+        })
+      );
+    }
+
+    if (el.shortlistEmpty) {
+      el.shortlistEmpty.hidden = items.length > 0;
+      el.shortlistEmpty.textContent =
+        all.length && !items.length
+          ? "В этом статусе пока пусто."
+          : "Пока пусто — нажмите «В список» на карточке проверенного канала.";
+    }
+    if (el.shortlistCsvBtn) el.shortlistCsvBtn.disabled = all.length === 0;
+
+    el.shortlistList.replaceChildren(
+      ...items.map((item) => {
+        const li = elNew("li", "history__item shortlist__item");
+        const body = elNew("div", "history__body");
+        body.append(elNew("span", "history__title", item.title || item.username || item.key));
+
+        const meta = elNew("span", "history__meta");
+        const bits = [];
+        if (item.username) bits.push("@" + item.username);
+        if (item.reach != null) bits.push("охват " + compact(item.reach));
+        if (item.price_mid != null) bits.push(num(item.price_mid) + " ₽");
+        if (bits.length) {
+          meta.append(document.createTextNode(bits.join(" · ") + (item.risk_score != null ? " · " : "")));
+        }
+        if (item.risk_score != null) {
+          const tone =
+            item.risk_score >= 60 ? "batch__cell-bad" : item.risk_score >= 30 ? "batch__cell-warn" : "batch__cell-ok";
+          meta.append(elNew("span", tone, "риск " + item.risk_score + "/100"));
+        }
+        if (!meta.childNodes.length) meta.textContent = "нет данных";
+        body.append(meta);
+        li.append(body);
+
+        const select = elNew("select", "shortlist__status");
+        select.dataset.shortlistStatus = item.key;
+        select.setAttribute("aria-label", "Статус " + (item.title || item.key));
+        Object.keys(SHORTLIST_STATUSES).forEach((status) => {
+          const option = elNew("option", "", SHORTLIST_STATUSES[status]);
+          option.value = status;
+          if ((item.status || "checked") === status) option.selected = true;
+          select.append(option);
+        });
+        li.append(select);
+
+        const removeBtn = elNew("button", "compare__remove", "✕");
+        removeBtn.type = "button";
+        removeBtn.dataset.shortlistRemove = item.key;
+        removeBtn.setAttribute("aria-label", "Удалить " + (item.title || item.key) + " из шорт-листа");
+        li.append(removeBtn);
+        return li;
+      })
+    );
+  }
+
+  function downloadShortlistCsv() {
+    const items = loadShortlist();
+    if (!items.length) return;
+    const headers = ["Канал", "Подписчики", "Охват", "Цена", "Риск", "Статус"];
+    const lines = [headers.map(csvCell).join(";")];
+    items.forEach((item) => {
+      lines.push(
+        [
+          item.title || item.username || item.key,
+          item.subscribers != null ? item.subscribers : "",
+          item.reach != null ? item.reach : "",
+          item.price_mid != null ? item.price_mid : "",
+          item.risk_score != null ? item.risk_score : "",
+          SHORTLIST_STATUSES[item.status] || "Проверен"
+        ]
+          .map(csvCell)
+          .join(";")
+      );
+    });
+    const csv = "\ufeff" + lines.join("\r\n");
+    try {
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "adways-shortlist-" + new Date().toISOString().slice(0, 10) + ".csv";
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      haptic("success");
+    } catch (_) {
+      showAlert(csv.replace(/^\ufeff/, ""));
+    }
+  }
+
+  function toggleShortlist(force) {
+    if (!el.shortlistBody || !el.shortlistToggle) return;
+    const open = force != null ? force : el.shortlistBody.hidden;
+    el.shortlistBody.hidden = !open;
+    el.shortlistToggle.setAttribute("aria-expanded", open ? "true" : "false");
+    if (el.shortlistBlock) el.shortlistBlock.classList.toggle("is-open", open);
+    if (open) renderShortlist();
+  }
+
+  function setupShortlist() {
+    if (el.shortlistToggle) {
+      el.shortlistToggle.addEventListener("click", () => toggleShortlist());
+    }
+    if (el.shortlistFilters) {
+      el.shortlistFilters.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-filter]");
+        if (!button) return;
+        state.shortlistFilter = button.dataset.filter;
+        renderShortlist();
+      });
+    }
+    if (el.shortlistList) {
+      el.shortlistList.addEventListener("change", (event) => {
+        const select = event.target.closest("select[data-shortlist-status]");
+        if (!select) return;
+        setShortlistStatus(select.dataset.shortlistStatus, select.value);
+        renderShortlist();
+        haptic("light");
+      });
+      el.shortlistList.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-shortlist-remove]");
+        if (!button) return;
+        removeFromShortlist(button.dataset.shortlistRemove);
+        renderShortlist();
+        syncShortlistBtn();
+        haptic("light");
+      });
+    }
+    if (el.shortlistCsvBtn) el.shortlistCsvBtn.addEventListener("click", downloadShortlistCsv);
+    if (el.shortlistBtn) el.shortlistBtn.addEventListener("click", saveCurrentToShortlist);
+    syncShortlistBtn();
+    renderShortlist();
   }
 
   /* ------------------------------------------------------------------ */
@@ -2201,7 +2626,7 @@
   }
 
   /* ------------------------------------------------------------------ */
-  /* Подписка: 3 анализа в неделю или премиум по промокоду              */
+  /* Подписка: бесплатный лимит анализов в неделю или премиум по промокоду */
   /* ------------------------------------------------------------------ */
 
   function applySubscription(sub) {
@@ -2235,7 +2660,7 @@
       el.planQuota.hidden = true;
       if (el.planPlans) el.planPlans.hidden = true;
     } else {
-      const limit = Number(sub.free_limit) || 3;
+      const limit = Number(sub.free_limit) || 20;
       const used = Number(sub.used) || 0;
       const left = Math.max(0, Number(sub.left != null ? sub.left : limit - used));
       el.planTitle.textContent = left ? "Осталось " + left + " из " + limit : "Лимит на неделю исчерпан";
@@ -2789,6 +3214,7 @@
     bindPlans();
     bindCsv();
     bindBatch();
+    setupShortlist();
     renderBotName();
     loadSubscription();
     loadPlans();

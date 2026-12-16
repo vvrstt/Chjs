@@ -100,7 +100,7 @@ class SubscriptionStore:
     def __init__(
         self,
         *,
-        free_limit: int = 3,
+        free_limit: int = 20,
         persist: Callable[[UserPlan], None] | None = None,
         load: Callable[[int], UserPlan | None] | None = None,
         now: Callable[[], float] = time.time,

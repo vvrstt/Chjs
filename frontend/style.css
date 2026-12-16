@@ -2121,6 +2121,42 @@ button {
   opacity: 0.9;
 }
 
+/* Шорт-лист / медиаплан */
+.batch__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.chip.is-active {
+  background: var(--tg-accent);
+  color: var(--tg-button-text);
+}
+
+.shortlist__item {
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.shortlist__status {
+  flex: 0 0 auto;
+  max-width: 112px;
+  padding: 5px 6px;
+  border-radius: 8px;
+  border: 1px solid var(--tg-section-separator);
+  background: var(--tg-bg);
+  color: var(--tg-text);
+  font: inherit;
+  font-size: 12px;
+}
+
+#shortlistCsvBtn,
+#overlapBtn {
+  margin-top: 10px;
+}
+
 /* Реклама в канале: доля и просадка охвата */
 .adload {
   margin: 14px 0 0;

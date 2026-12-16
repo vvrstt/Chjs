@@ -95,6 +95,13 @@ class PromoRequest(BaseModel):
     initData: str | None = None
 
 
+class OverlapRequest(BaseModel):
+    a: str = Field(min_length=1, max_length=512)
+    b: str = Field(min_length=1, max_length=512)
+    init_data: str | None = None
+    initData: str | None = None
+
+
 def _batch_summary(result: dict[str, Any]) -> dict[str, Any]:
     """Сжимает полный ответ анализа до строки таблицы.
 
@@ -142,6 +149,13 @@ def _error(status: int, code: str, message: str, **extra: Any) -> JSONResponse:
     payload: dict[str, Any] = {"ok": False, "error": {"code": code, "message": message}}
     payload["error"].update(extra)
     return JSONResponse(payload, status_code=status)
+
+
+def _jaccard(a: set[str], b: set[str]) -> tuple[int, float]:
+    """Общие username и процент пересечения (Jaccard) двух выборок."""
+    shared = len(a & b)
+    union = len(a | b)
+    return shared, (round(shared / union * 100, 1) if union else 0.0)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -237,6 +251,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             cache_ttl=settings.cache_ttl,
             cache_size=settings.cache_size,
             request_timeout=settings.request_timeout,
+            concurrency=settings.analysis_concurrency,
         )
         try:
             await candidate.start()
@@ -282,7 +297,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if settings.bot_ready:
             try:
                 bot = create_bot(settings.bot_token)
-                dispatcher = build_dispatcher(settings.webapp_url, on_purchase=apply_stars_purchase)
+                dispatcher = build_dispatcher(
+                    settings.webapp_url,
+                    free_limit=settings.free_analyses_per_week,
+                    on_purchase=apply_stars_purchase,
+                )
                 await dispatcher.emit_startup(bot=bot, dispatcher=dispatcher)
                 await on_bot_startup(bot, settings.webapp_url)
                 if settings.webhook_url:
@@ -435,7 +454,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return _error(
                 402,
                 "weekly_limit_reached",
-                "Бесплатные 3 анализа в неделю израсходованы. "
+                f"Бесплатные {settings.free_analyses_per_week} анализов в неделю израсходованы. "
                 "Откройте профиль и активируйте промокод — премиум снимает лимит.",
                 subscription=plan,
             )
@@ -549,7 +568,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return _error(
                 402,
                 "weekly_limit_reached",
-                "Бесплатные 3 анализа в неделю израсходованы. "
+                f"Бесплатные {settings.free_analyses_per_week} анализов в неделю израсходованы. "
                 "Пакетная проверка доступна с подпиской — она тратит квоту за каждый канал.",
                 subscription=plan,
             )
@@ -818,6 +837,82 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "message": message,
             "subscription": snapshot,
             "promo_ticket": ticket,
+        }
+
+    @app.post("/api/overlap")
+    async def overlap(request: Request, payload: OverlapRequest):
+        if not settings.analyzer_ready:
+            return _error(
+                503,
+                "analyzer_unavailable",
+                "Telegram-клиент не настроен на сервере: задайте API_ID, API_HASH и TELETHON_SESSION.",
+            )
+        auth, error = _auth_or_error(request, payload)
+        if error is not None:
+            return error
+        assert auth is not None
+
+        allowed, retry_after = limiter.check(f"overlap:{auth.user_id}")
+        if not allowed:
+            return _error(
+                429,
+                "rate_limited",
+                f"Слишком много запросов. Подождите {retry_after} сек.",
+                retry_after=retry_after,
+            )
+
+        targets = []
+        for raw in (payload.a, payload.b):
+            try:
+                targets.append(normalize_target(raw))
+            except InvalidTargetError as exc:
+                return _error(400, "invalid_target", exc.message)
+
+        if analyzer is None:
+            return _error(
+                503,
+                "analyzer_unavailable",
+                "Telegram-клиент ещё подключается. Повторите через 10–20 секунд.",
+            )
+
+        set_a = analyzer.participant_usernames(targets[0]["key"])
+        set_b = analyzer.participant_usernames(targets[1]["key"])
+        if set_a is None or set_b is None:
+            return {
+                "ok": True,
+                "available": False,
+                "reason": (
+                    "Пересечение доступно только для чатов: сначала проверьте оба чата "
+                    "(у каналов Telegram не отдаёт список подписчиков)."
+                ),
+                "overlap_percent": None,
+            }
+        if not set_a or not set_b:
+            return {
+                "ok": True,
+                "available": False,
+                "reason": "Не удалось получить usernames участников — оценка пересечения недоступна.",
+                "overlap_percent": None,
+            }
+        if targets[0]["key"] == targets[1]["key"]:
+            return {
+                "ok": True,
+                "available": False,
+                "reason": "Один и тот же чат — сравнение невозможно.",
+                "overlap_percent": None,
+            }
+
+        shared, overlap_percent = _jaccard(set_a, set_b)
+        return {
+            "ok": True,
+            "available": True,
+            "overlap_percent": overlap_percent,
+            "shared": shared,
+            "a_count": len(set_a),
+            "b_count": len(set_b),
+            "note": (
+                f"Оценка по выборке участников (до {settings.participants_limit} на чат) — ориентировочная."
+            ),
         }
 
     # -- webhook бота ------------------------------------------------------

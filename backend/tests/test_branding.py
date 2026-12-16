@@ -39,7 +39,7 @@ def test_description_fits_limit():
 
 
 def test_description_mentions_free_quota():
-    assert "3" in BRAND_DESCRIPTION
+    assert "бесплатно" in BRAND_DESCRIPTION.lower()
 
 
 def test_startup_sets_bot_name_and_descriptions():

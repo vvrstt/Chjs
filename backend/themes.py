@@ -23,53 +23,53 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-# CPM по нишам — реальные рыночные диапазоны из присланного справочника
-# «Цены на рекламу» (30 категорий). Храним явные low/high в рублях за
-# 1000 просмотров, а не коэффициент: диапазоны из документа не
-# пропорциональны — у дешёвых ниш разброс 3x, у дорогих 2x.
+# CPM по нишам — рыночные цены сделки с биржи TeleTarget (декабрь 2026).
+# Медиана «цена размещения ÷ подписчики × 1000» по нише переведена в
+# ₽/1000 просмотров через допущение «охват ≈ 30% подписчиков».
+# Храним явные low/high в рублях за 1000 просмотров, а не коэффициент:
+# диапазоны не пропорциональны — у дешёвых ниш разброс больше.
 #
-# ВАЖНО: справочник даёт «прайс админов» — цены, которые каналы просят
-# в биржах и каталогах. Реальные закрытые сделки обычно дешевле, поэтому
-# ВСЮ вилку опускаем на 30% (MARKET_DISCOUNT): и низ, и верх.
-MARKET_DISCOUNT = 0.7
+# Дополнительная скидка 30% больше НЕ применяется (MARKET_DISCOUNT = 1.0):
+# TeleTarget — активная биржа, цены близки к реальным сделкам.
+MARKET_DISCOUNT = 1.0
 
 CATEGORIES: list[dict[str, Any]] = [
-    {"code": "humor", "label": "Юмор / мемы", "low": 150, "high": 450, "demand": "низкий"},
-    {"code": "music", "label": "Музыка / кино", "low": 250, "high": 600, "demand": "низкий"},
-    {"code": "games", "label": "Игры / киберспорт", "low": 300, "high": 750, "demand": "средний"},
-    {"code": "art", "label": "Искусство / дизайн", "low": 350, "high": 900, "demand": "низкий"},
-    {"code": "books", "label": "Книги / литература", "low": 400, "high": 950, "demand": "средний"},
-    {"code": "news", "label": "Новости федеральные", "low": 350, "high": 850, "demand": "высокий"},
-    {"code": "news_region", "label": "Новости региональные", "low": 450, "high": 1100, "demand": "высокий"},
-    {"code": "food", "label": "Еда / кулинария", "low": 450, "high": 1000, "demand": "средний"},
-    {"code": "quotes", "label": "Цитаты / мотивация", "low": 500, "high": 1100, "demand": "средний"},
-    {"code": "kids", "label": "Дети / родители", "low": 550, "high": 1300, "demand": "высокий"},
-    {"code": "psychology", "label": "Психология / саморазвитие", "low": 600, "high": 1400, "demand": "высокий"},
-    {"code": "travel", "label": "Путешествия / туризм", "low": 650, "high": 1500, "demand": "средний"},
-    {"code": "fitness", "label": "Фитнес / спорт", "low": 600, "high": 1500, "demand": "средний"},
-    {"code": "auto", "label": "Авто / мото", "low": 600, "high": 1600, "demand": "высокий"},
-    {"code": "lifestyle", "label": "Мода / стиль", "low": 750, "high": 1700, "demand": "высокий"},
-    {"code": "beauty", "label": "Красота / уход", "low": 700, "high": 1800, "demand": "высокий"},
-    {"code": "health", "label": "Здоровье / медицина", "low": 800, "high": 2000, "demand": "высокий"},
-    {"code": "design", "label": "Дизайн / интерьер / ремонт", "low": 900, "high": 2200, "demand": "высокий"},
-    {"code": "education", "label": "Образование / курсы", "low": 1000, "high": 2500, "demand": "очень высокий"},
-    {"code": "science", "label": "Наука / технологии", "low": 1100, "high": 2600, "demand": "высокий"},
-    {"code": "it", "label": "IT / нейросети", "low": 1300, "high": 3000, "demand": "очень высокий"},
-    {"code": "career", "label": "Карьера / вакансии / HR", "low": 1200, "high": 2800, "demand": "высокий"},
-    {"code": "culture", "label": "Культура / события", "low": 1500, "high": 3200, "demand": "средний"},
-    {"code": "finance", "label": "Экономика / финансы", "low": 1500, "high": 3800, "demand": "очень высокий"},
-    {"code": "business", "label": "Бизнес / стартапы", "low": 1800, "high": 4500, "demand": "очень высокий"},
-    {"code": "crypto", "label": "Крипта / трейдинг", "low": 2000, "high": 4800, "demand": "очень высокий"},
-    {"code": "invest", "label": "Инвестиции / фондовый рынок", "low": 2500, "high": 5500, "demand": "максимальный"},
-    {"code": "marketing", "label": "Маркетинг / реклама / PR", "low": 3000, "high": 6500, "demand": "максимальный"},
-    {"code": "realty", "label": "Недвижимость / строительство", "low": 3500, "high": 7500, "demand": "максимальный"},
-    {"code": "law", "label": "Юриспруденция / налоги", "low": 4000, "high": 8500, "demand": "максимальный"},
+    {"code": "humor", "label": "Юмор / мемы", "low": 60, "high": 140, "demand": "низкий"},
+    {"code": "music", "label": "Музыка / кино", "low": 60, "high": 160, "demand": "низкий"},
+    {"code": "games", "label": "Игры / киберспорт", "low": 40, "high": 120, "demand": "средний"},
+    {"code": "art", "label": "Искусство / дизайн", "low": 70, "high": 180, "demand": "низкий"},
+    {"code": "books", "label": "Книги / литература", "low": 90, "high": 220, "demand": "средний"},
+    {"code": "news", "label": "Новости федеральные", "low": 150, "high": 350, "demand": "высокий"},
+    {"code": "news_region", "label": "Новости региональные", "low": 400, "high": 1000, "demand": "высокий"},
+    {"code": "food", "label": "Еда / кулинария", "low": 90, "high": 230, "demand": "средний"},
+    {"code": "quotes", "label": "Цитаты / мотивация", "low": 80, "high": 200, "demand": "средний"},
+    {"code": "kids", "label": "Дети / родители", "low": 180, "high": 420, "demand": "высокий"},
+    {"code": "psychology", "label": "Психология / саморазвитие", "low": 160, "high": 380, "demand": "высокий"},
+    {"code": "travel", "label": "Путешествия / туризм", "low": 150, "high": 360, "demand": "средний"},
+    {"code": "fitness", "label": "Фитнес / спорт", "low": 140, "high": 340, "demand": "средний"},
+    {"code": "auto", "label": "Авто / мото", "low": 170, "high": 400, "demand": "высокий"},
+    {"code": "lifestyle", "label": "Мода / стиль", "low": 200, "high": 470, "demand": "высокий"},
+    {"code": "beauty", "label": "Красота / уход", "low": 190, "high": 450, "demand": "высокий"},
+    {"code": "health", "label": "Здоровье / медицина", "low": 210, "high": 500, "demand": "высокий"},
+    {"code": "design", "label": "Дизайн / интерьер / ремонт", "low": 270, "high": 640, "demand": "высокий"},
+    {"code": "education", "label": "Образование / курсы", "low": 240, "high": 560, "demand": "очень высокий"},
+    {"code": "science", "label": "Наука / технологии", "low": 250, "high": 600, "demand": "высокий"},
+    {"code": "it", "label": "IT / нейросети", "low": 280, "high": 660, "demand": "очень высокий"},
+    {"code": "career", "label": "Карьера / вакансии / HR", "low": 230, "high": 540, "demand": "высокий"},
+    {"code": "culture", "label": "Культура / события", "low": 260, "high": 620, "demand": "средний"},
+    {"code": "finance", "label": "Экономика / финансы", "low": 260, "high": 620, "demand": "очень высокий"},
+    {"code": "business", "label": "Бизнес / стартапы", "low": 320, "high": 760, "demand": "очень высокий"},
+    {"code": "crypto", "label": "Крипта / трейдинг", "low": 220, "high": 520, "demand": "очень высокий"},
+    {"code": "invest", "label": "Инвестиции / фондовый рынок", "low": 380, "high": 900, "demand": "максимальный"},
+    {"code": "marketing", "label": "Маркетинг / реклама / PR", "low": 350, "high": 820, "demand": "максимальный"},
+    {"code": "realty", "label": "Недвижимость / строительство", "low": 450, "high": 1050, "demand": "максимальный"},
+    {"code": "law", "label": "Юриспруденция / налоги", "low": 500, "high": 1200, "demand": "максимальный"},
     # Категории ниже в справочнике отсутствуют, но классификатору нужны:
     # это реальные ниши Telegram, для них берём соседние по рынку диапазоны.
-    {"code": "betting", "label": "Ставки / казино", "low": 300, "high": 900, "demand": "средний"},
-    {"code": "esoteric", "label": "Эзотерика / гороскопы", "low": 350, "high": 950, "demand": "средний"},
-    {"code": "animals", "label": "Животные", "low": 400, "high": 1100, "demand": "средний"},
-    {"code": "trash", "label": "18+ / трэш / шок", "low": 200, "high": 600, "demand": "низкий"},
+    {"code": "betting", "label": "Ставки / казино", "low": 150, "high": 400, "demand": "средний"},
+    {"code": "esoteric", "label": "Эзотерика / гороскопы", "low": 70, "high": 190, "demand": "средний"},
+    {"code": "animals", "label": "Животные", "low": 80, "high": 210, "demand": "средний"},
+    {"code": "trash", "label": "18+ / трэш / шок", "low": 60, "high": 140, "demand": "низкий"},
 ]
 
 
@@ -144,7 +144,7 @@ class ThemeResult:
     code: str | None
     label: str | None
     confidence: float
-    # CPM-диапазон ниши в рублях за 1000 просмотров (upper уже с запасом +30%).
+    # CPM-диапазон ниши в рублях за 1000 просмотров (рыночные значения TeleTarget).
     cpm_low: int
     cpm_high: int
     demand: str | None
@@ -309,10 +309,10 @@ def classify(
 
 
 def apply_market_discount(value: int | float, factor: float = MARKET_DISCOUNT) -> int:
-    """Прайс из справочника -> реальная цена сделки (−30%).
+    """Округляет рыночное значение CPM до десятков.
 
-    Справочник — это то, что админы просят; торг почти всегда заканчивается
-    ниже. Снижаем обе границы одинаково, чтобы вилка ниши не искажалась.
+    Значения справочника уже рыночные (TeleTarget, MARKET_DISCOUNT = 1.0),
+    множитель оставлен только как точка настройки.
     """
 
     return int(round(value * factor / 10.0) * 10)
