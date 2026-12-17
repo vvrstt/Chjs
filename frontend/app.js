@@ -1432,6 +1432,9 @@
     if (quality.author_diversity_percent != null) {
       bars.push(bar("Уникальные авторы", quality.author_diversity_percent, quality.distinct_authors, null, true));
     }
+    if (quality.sampling_note) {
+      bars.push(elNew("p", "period__note", quality.sampling_note));
+    }
 
     el.audienceBars.replaceChildren(...bars);
   }
@@ -1952,6 +1955,11 @@
     if (items.length < 2) {
       el.overlapResult.hidden = false;
       el.overlapResult.textContent = "Добавьте два канала для сравнения.";
+      return;
+    }
+    if (items.some((item) => item && item.type === "channel")) {
+      el.overlapResult.hidden = false;
+      el.overlapResult.textContent = "Пересечение доступно только для чатов и групп — у каналов Telegram не отдаёт список подписчиков.";
       return;
     }
     if (!tg || !tg.initData) {

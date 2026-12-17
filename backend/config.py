@@ -77,9 +77,9 @@ class Settings:
     render_external_url: str = ""
     webhook_secret: str = ""
     extra_origins: list[str] = field(default_factory=list)
-    posts_limit: int = 300
+    posts_limit: int = 3000
     window_days: int = 90
-    participants_limit: int = 100
+    participants_limit: int = 300
     cache_ttl: int = 3600
     cache_size: int = 100
     request_timeout: int = 45
@@ -123,9 +123,9 @@ class Settings:
             render_external_url=render_url,
             webhook_secret=_env("WEBHOOK_SECRET") or _derive_webhook_secret(bot_token),
             extra_origins=extra,
-            posts_limit=_env_int("POSTS_LIMIT", 300),
+            posts_limit=_env_int("POSTS_LIMIT", 3000),
             window_days=_env_int("WINDOW_DAYS", 90),
-            participants_limit=_env_int("PARTICIPANTS_LIMIT", 100),
+            participants_limit=_env_int("PARTICIPANTS_LIMIT", 300),
             cache_ttl=_env_int("CACHE_TTL_SECONDS", 3600),
             cache_size=_env_int("CACHE_MAX_ITEMS", 100),
             request_timeout=_env_int("TELEGRAM_REQUEST_TIMEOUT", 45),

@@ -909,19 +909,19 @@ class TelegramAnalyzer:
         api_id: int,
         api_hash: str,
         session_string: str,
-        posts_limit: int = 300,
-        participants_limit: int = 100,
+        posts_limit: int = 3000,
+        participants_limit: int = 300,
         cache_ttl: int = 3600,
         cache_size: int = 100,
         request_timeout: int = 45,
         window_days: int = WINDOW_DAYS,
         concurrency: int = 2,
     ) -> None:
-        # Потолок на случай очень частых каналов: 300 постов ≈ 6 запросов
-        # истории. При 90 днях и 5 постах в день лимита хватает с запасом.
-        self.posts_limit = max(5, min(int(posts_limit), 300))
+        # Потолок на случай очень частых каналов: 3000 постов ≈ 30 запросов
+        # истории; покрывает 90 дней для каналов до ~33 постов/день.
+        self.posts_limit = max(5, min(int(posts_limit), 5000))
         self.window_days = max(7, min(int(window_days), 365))
-        self.participants_limit = max(10, min(int(participants_limit), 300))
+        self.participants_limit = max(10, min(int(participants_limit), 1000))
         self.request_timeout = max(10, min(int(request_timeout), 90))
         self._cache: TTLCache[str, dict[str, Any]] = TTLCache(
             maxsize=max(1, cache_size), ttl=max(30, cache_ttl)
@@ -1225,7 +1225,7 @@ class TelegramAnalyzer:
                 "У ресурса нет публичного @username. Ссылку на него можно получить только по приглашению."
             )
         notes.append(
-            f"Анализируются последние {self.posts_limit} публикаций — история может быть длиннее."
+            f"Анализируются посты за {self.window_days} дней (до {self.posts_limit} публикаций)."
         )
 
         posts, post_note, reached_limit = await self._collect_posts_windowed(target, entity)
@@ -1912,6 +1912,7 @@ class TelegramAnalyzer:
             "messages_sampled": len(posts),
             "distinct_authors": 0,
             "author_diversity_percent": None,
+            "sampling_note": None,
         }
 
         authors = [item["author"] for item in posts if item.get("author")]
@@ -1945,6 +1946,13 @@ class TelegramAnalyzer:
         if sampled == 0:
             quality["reason"] = "Telegram вернул пустой список участников."
             return quality
+        total = getattr(entity, "participants_count", None)
+        sampling_note = None
+        if total is not None and sampled < total:
+            sampling_note = (
+                f"Telegram отдал {sampled} из {total} участников — список ограничен "
+                "(аккаунт, вероятно, не состоит в чате)."
+            )
 
         no_photo = 0
         no_username = 0
@@ -2006,6 +2014,7 @@ class TelegramAnalyzer:
                 "bots_percent": round(bots / sampled * 100, 1),
                 "lang_top": lang_top,
                 "lang_distribution": lang_distribution,
+                "sampling_note": sampling_note,
             }
         )
         return quality

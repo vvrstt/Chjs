@@ -353,11 +353,25 @@ def test_slice_signal_ignores_small_slices():
     assert _slice_signals(period) == []
 
 
-def test_posts_limit_allows_300():
+def test_posts_limit_clamped_to_5000():
     analyzer = TelegramAnalyzer(
-        api_id=1, api_hash="0" * 32, session_string="", posts_limit=999
+        api_id=1, api_hash="0" * 32, session_string="", posts_limit=9999
     )
-    assert analyzer.posts_limit == 300
+    assert analyzer.posts_limit == 5000
+
+
+def test_posts_limit_keeps_high_values():
+    analyzer = TelegramAnalyzer(
+        api_id=1, api_hash="0" * 32, session_string="", posts_limit=4000
+    )
+    assert analyzer.posts_limit == 4000
+
+
+def test_participants_limit_keeps_1000():
+    analyzer = TelegramAnalyzer(
+        api_id=1, api_hash="0" * 32, session_string="", participants_limit=1000
+    )
+    assert analyzer.participants_limit == 1000
 
 
 def test_window_days_clamped():

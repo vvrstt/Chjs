@@ -25,9 +25,9 @@ services:
       - key: WEBAPP_URL
         sync: false
       - key: POSTS_LIMIT
-        value: "50"
+        value: "3000"
       - key: PARTICIPANTS_LIMIT
-        value: "100"
+        value: "300"
       - key: CACHE_TTL_SECONDS
         value: "900"
       - key: LOG_LEVEL
