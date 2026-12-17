@@ -1749,15 +1749,17 @@ class TelegramAnalyzer:
         """Ожидаемый охват и ориентировочная цена поста.
 
         Считаем от медианы зрелых просмотров: у свежих постов охват ещё
-        не набран, и оценка цены занизилась бы. Цена поста — это охват ×
-        CPM ниши / 1000; медиана CPM берётся из тематики.
+        не набран, и оценка цены занизилась бы. Цена поста — это подписчики ×
+        CPM ниши / 1000 (как у биржи TeleTarget); медиана CPM берётся из
+        тематики. Охват остаётся отдельным полем reach_estimate — по нему
+        считаются клики и CPC.
         """
 
         if not period:
             return None
         reach = period.get("mature_median_views") or period.get("mature_avg_views")
         cpm = (theme or {}).get("cpm") or {}
-        if not reach or not cpm.get("mid"):
+        if not reach or not subscribers or not cpm.get("mid"):
             return None
 
         mid = cpm["mid"]
@@ -1779,22 +1781,22 @@ class TelegramAnalyzer:
         ctr = auto_ctr((theme or {}).get("demand"))
         clicks = int(round(reach * ctr["percent"] / 100))
         ctr["clicks"] = clicks
-        ctr["cpc"] = round(reach * mid / 1000 / clicks, 1) if clicks else None
+        ctr["cpc"] = round(subscribers * mid / 1000 / clicks, 1) if clicks else None
         # Цена перехода против ориентира по нише: закупщик сравнивает
         # именно её, а не только CPM.
-        cpc_market = cpc_benchmark((theme or {}).get("code"), mid, ctr["percent"])
+        cpc_market = cpc_benchmark((theme or {}).get("code"), ctr["cpc"])
 
         return {
             "reach_estimate": int(reach),
             "price": {
-                "low": _round_money(reach * low / 1000),
-                "mid": _round_money(reach * mid / 1000),
-                "high": _round_money(reach * high / 1000),
+                "low": _round_money(subscribers * low / 1000),
+                "mid": _round_money(subscribers * mid / 1000),
+                "high": _round_money(subscribers * high / 1000),
                 "currency": "RUB",
             },
-            "cpm": {"low": low, "mid": mid, "high": high, "unit": "RUB/1000 просмотров"},
+            "cpm": {"low": low, "mid": mid, "high": high, "unit": "RUB/1000 подписчиков"},
             "reach_per_1000_subscribers": cpm_actual,
-            "revenue_per_1000_views": round(mid / 1000, 2),
+            "price_per_1000_subscribers": mid,
             "ctr": ctr,
             "cpc_market": cpc_market,
             "disclaimer": (

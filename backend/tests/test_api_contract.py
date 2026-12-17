@@ -241,8 +241,8 @@ def test_ad_exposes_auto_ctr_from_theme(monkeypatch):
     assert theme_cpm["low"] >= crypto["low"]
     assert theme_cpm["high"] <= crypto["high"]
     # Цены уже рыночные (TeleTarget), доп. скидка не применяется.
-    assert crypto["high"] == 520
-    assert crypto["low"] == 220
+    assert crypto["high"] == 160
+    assert crypto["low"] == 40
 
 
 def test_theme_cayload_more_than_humor(monkeypatch):
@@ -334,9 +334,9 @@ def test_batch_summary_is_compact_and_complete():
         "entity": {"title": "Крипта", "username": "crypto", "type": "channel", "subscribers": 50000},
         "stats": {"median_views": 9000, "er_percent": 7.5},
         "period": {"mature_median_views": 10000, "trend": {"change_percent": -22}},
-        "theme": {"label": "Крипта / трейдинг", "code": "crypto", "cpm": {"low": 1400, "mid": 2380, "high": 3360}},
+        "theme": {"label": "Крипта / трейдинг", "code": "crypto", "cpm": {"low": 40, "mid": 100, "high": 160}},
         "ad": {
-            "price": {"low": 5600, "mid": 9500, "high": 13500},
+            "price": {"low": 2000, "mid": 5000, "high": 8000},
             "reach_estimate": 4000,
             "ad_load": {"share_percent": 35, "drop_percent": 66.7},
             "ctr": {"percent": 2, "cpc": 119},

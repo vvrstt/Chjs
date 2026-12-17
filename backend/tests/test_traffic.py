@@ -164,12 +164,13 @@ def test_summary_warns_about_drop():
 # -- merge в блок цены -------------------------------------------------------
 
 
-def make_ad(reach=12000, cpm_low=1400, cpm_mid=2380, cpm_high=3360):
+def make_ad(reach=12000, cpm_low=40, cpm_mid=100, cpm_high=160):
     return {
         "reach_estimate": reach,
-        "price": {"low": 16800, "mid": 28560, "high": 40320, "currency": "RUB"},
+        # Цена по подписчикам (100 000) и новому CPM.
+        "price": {"low": 4000, "mid": 10000, "high": 16000, "currency": "RUB"},
         "cpm": {"low": cpm_low, "mid": cpm_mid, "high": cpm_high},
-        "ctr": {"percent": 2.0, "clicks": 240, "cpc": 119.0, "source": "theme"},
+        "ctr": {"percent": 2.0, "clicks": 240, "cpc": 41.7, "source": "theme"},
     }
 
 
@@ -179,7 +180,9 @@ def test_merge_lowers_price_to_ad_reach():
     merged = merge_into_ad(ad, load)
     assert merged["reach_estimate"] == 4000
     assert merged["reach_all_posts"] == 12000, "старая цифра остаётся для объяснения"
-    assert merged["price"]["mid"] < 28560
+    # Просадка рекламы 4000 / 12000 = 1/3 снижает цену по подписчикам.
+    assert merged["price"]["mid"] == 3300
+    assert merged["price"]["mid"] < 10000
     assert merged["price_from_ads"] is True
 
 
@@ -187,7 +190,7 @@ def test_merge_recalculates_clicks_and_cpc():
     ad = make_ad()
     merged = merge_into_ad(ad, analyze_ad_load(build_mixed()))
     assert merged["ctr"]["clicks"] == 80  # 4000 × 2 %
-    assert merged["ctr"]["cpc"] == pytest.approx(119.0, abs=0.5)
+    assert merged["ctr"]["cpc"] == pytest.approx(3300 / 80, abs=0.5)
 
 
 def test_merge_keeps_ad_when_no_load_data():
@@ -242,32 +245,32 @@ def test_trend_skips_empty_slices():
 
 
 def test_cpc_matches_formula():
-    result = cpc_benchmark("crypto", 2380, 2.0)
+    result = cpc_benchmark("crypto", 119.0)
     assert result["cpc"] == 119.0
     assert result["benchmark"] == 165
 
 
 def test_cheap_cpc_is_marked_good():
-    result = cpc_benchmark("crypto", 1000, 2.0)  # 50 ₽ против 165
+    result = cpc_benchmark("crypto", 50.0)  # 50 ₽ против 165
     assert result["verdict"] == "дешевле рынка"
     assert result["tone"] == "ok"
     assert result["delta_percent"] < 0
 
 
 def test_expensive_cpc_is_flagged():
-    result = cpc_benchmark("crypto", 4800, 1.0)  # 480 ₽ против 165
+    result = cpc_benchmark("crypto", 480.0)  # 480 ₽ против 165
     assert result["verdict"] == "дороже рынка"
     assert result["tone"] == "bad"
 
 
 def test_unknown_theme_uses_default_benchmark():
-    result = cpc_benchmark(None, 2000, 2.0)
+    result = cpc_benchmark(None, 200.0)
     assert result["benchmark"] == DEFAULT_CPC
 
 
 def test_cpc_unavailable_without_data():
-    assert cpc_benchmark("crypto", None, 2.0)["available"] is False
-    assert cpc_benchmark("crypto", 2380, None)["available"] is False
+    assert cpc_benchmark("crypto", None)["available"] is False
+    assert cpc_benchmark("crypto", 0)["available"] is False
 
 
 def test_every_category_has_benchmark():

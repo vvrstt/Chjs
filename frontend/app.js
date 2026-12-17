@@ -891,7 +891,7 @@
     } else if (theme) {
       el.themeRow.hidden = false;
       el.themeLabel.textContent = "Смешанная тематика";
-      el.themeMeta.textContent = "выраженной ниши не нашлось — берём средний CPM";
+      el.themeMeta.textContent = "выраженной ниши не нашлось — берём среднюю цену за 1000 подписчиков";
       el.themeBadge.hidden = true;
     } else {
       el.themeRow.hidden = true;
@@ -908,7 +908,7 @@
           "медиана " + money(ad.price.mid)
         )
       );
-      grid.push(adMetric("CPM ниши", ad.cpm.low + "–" + ad.cpm.high + " ₽", "за 1000 просмотров"));
+      grid.push(adMetric("Цена ниши (за 1000 подписчиков)", ad.cpm.low + "–" + ad.cpm.high + " ₽", "CPM ниши"));
       if (ad.ctr && ad.ctr.percent) {
         grid.push(
           adMetric(
@@ -1034,7 +1034,7 @@
       detail = "Хорошее предложение, если метрики честные.";
     } else if (ratio <= 1.15) {
       title = "Цена в рынке";
-      detail = "Обычная цена для этой ниши и охвата.";
+      detail = "Обычная цена для этой ниши и числа подписчиков.";
     } else if (ratio <= 1.5) {
       tone = "warn";
       title = "Дороже рынка на " + Math.round((ratio - 1) * 100) + "%";
@@ -1045,9 +1045,10 @@
       detail = "Существенно выше ориентира. Просите скидку или ищите другой канал.";
     }
 
-    // CPM введённой цены и прогноз переходов
+    // CPM введённой цены (за 1000 подписчиков) и прогноз переходов
     const reach = ad.reach_estimate || 0;
-    const cpmActual = reach ? Math.round((rub / reach) * 1000) : null;
+    const subscribers = (data.entity && data.entity.subscribers) || 0;
+    const cpmActual = subscribers ? Math.round((rub / subscribers) * 1000) : null;
     // CTR приходит с сервера вместе с тематикой; локальный пресет — только
     // запасной вариант, если поле не пришло (старый кэш ответа).
     const ctrPercent = ad.ctr && ad.ctr.percent ? ad.ctr.percent : FALLBACK_CTR;
@@ -1759,7 +1760,7 @@
       { label: "Охват на 1000", key: "reach_per_1000", better: "high", format: (v) => (v == null ? "—" : num(v, 0) + "‰") },
       { label: "ER", key: "er_percent", better: "high", format: (v) => (v == null ? "—" : percent(v, 2)) },
       { label: "Риск накрутки", key: "risk_score", better: "low", format: (v) => (v == null ? "—" : v + "/100") },
-      { label: "CPM ниши, ₽", key: "cpm_mid", better: null, format: num },
+      { label: "CPM ниши (за 1000 подписчиков), ₽", key: "cpm_mid", better: null, format: num },
       { label: "Справедливая цена", key: "ad_price_mid", better: null, format: (v) => (v == null ? "—" : num(v) + " ₽") }
     ];
 

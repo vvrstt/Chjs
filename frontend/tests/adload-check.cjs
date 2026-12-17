@@ -33,15 +33,15 @@ const payload = {
       { index: 2, posts: 20, median_views: 10256 }
     ]
   },
-  theme: { code: "crypto", label: "Крипта / трейдинг", confidence: 0.82, matches: 45, total_posts: 60, demand: "очень высокий", cpm: { low: 1400, mid: 2380, high: 3360 } },
+  theme: { code: "crypto", label: "Крипта / трейдинг", confidence: 0.82, matches: 45, total_posts: 60, demand: "очень высокий", cpm: { low: 40, mid: 100, high: 160 } },
   ad: {
     reach_estimate: 4000,
     reach_all_posts: 12000,
     price_from_ads: true,
-    price: { low: 5600, mid: 9500, high: 13500, currency: "RUB" },
-    cpm: { low: 1400, mid: 2380, high: 3360, unit: "RUB/1000 просмотров" },
-    ctr: { percent: 2, source: "theme", reason: "спрос в нише: очень высокий", clicks: 80, cpc: 119 },
-    cpc_market: { available: true, cpc: 119, benchmark: 165, delta_percent: -27.9, verdict: "дешевле рынка", tone: "ok", theme_code: "crypto" },
+    price: { low: 1330, mid: 3300, high: 5300, currency: "RUB" },
+    cpm: { low: 40, mid: 100, high: 160, unit: "RUB/1000 подписчиков" },
+    ctr: { percent: 2, source: "theme", reason: "спрос в нише: очень высокий", clicks: 80, cpc: 41.2 },
+    cpc_market: { available: true, cpc: 41.2, benchmark: 165, delta_percent: -75, verdict: "дешевле рынка", tone: "ok", theme_code: "crypto" },
     reach_per_1000_subscribers: 12,
     ad_load: {
       available: true, sample_posts: 60, ad_posts: 21, organic_posts: 39,
@@ -126,10 +126,10 @@ whenReady(win, () => {
     check("просадка помечена красным", doc.getElementById("adLoadDrop").className.indexOf("--bad") >= 0);
     check("пояснение с цифрами", /закладывайте/.test(doc.getElementById("adLoadText").textContent));
 
-    // -- цена пересчитана по рекламному охвату ---
+    // -- цена по подписчикам снижена на просадку рекламы ---
     const metrics = [...doc.querySelectorAll(".potential__metric")].map((n) => n.textContent).join(" ");
     check("охват в карточке — рекламный", /4000/.test(metrics.replace(/[\s\u00a0]/g, "")));
-    check("цена ниже, чем по общему охвату", /9\s?500\s?₽|9 500/.test(metrics));
+    check("цена ниже из-за просадки рекламы", /3\s?300\s?₽/.test(metrics));
 
     // -- тренд ---
     check("тренд падения показан", /падает/.test(doc.getElementById("periodTrend").textContent));
@@ -168,7 +168,7 @@ whenReady(win, () => {
       check("CSV: заголовок канала", /Крипто-сигналы/.test(csvText || ""));
       check("CSV: доля рекламы", /;35;/.test(csvText || ""));
       check("CSV: просадка", /66\.7/.test(csvText || ""));
-      check("CSV: CPC и рынок", /119/.test(csvText || "") && /165/.test(csvText || ""));
+      check("CSV: CPC и рынок", /41\.2/.test(csvText || "") && /165/.test(csvText || ""));
       check("CSV: тренд", /-22/.test(csvText || ""));
       const lines = (csvText || "").replace(/^\ufeff/, "").split("\r\n");
       check("CSV: две строки — шапка и данные", lines.length === 2);

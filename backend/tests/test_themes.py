@@ -49,9 +49,9 @@ def test_every_category_has_stems():
 
 def test_market_order_trash_cheaper_than_news_cheaper_than_crypto():
     by_code = {item["code"]: cpm_mid(item) for item in CATEGORIES}
-    # Игры — самая дешёвая ниша по данным TeleTarget. Трэш/18+ дешевле среднего,
-    # но не «самый дешёвый»: серый трафик сам по себе не обесценивает рекламу.
-    assert by_code["games"] == min(by_code.values())
+    # Музыка — самая дешёвая ниша по подписчикам (TeleTarget). Трэш/18+
+    # дешевле среднего, но не «самый дешёвый».
+    assert by_code["music"] == min(by_code.values())
     assert by_code["trash"] < by_code["news"]
     assert by_code["humor"] < by_code["news"] < by_code["it"]
     assert by_code["it"] < by_code["business"]
@@ -61,7 +61,7 @@ def test_market_order_trash_cheaper_than_news_cheaper_than_crypto():
 def test_price_list_bounds_are_sane():
     """Каждый диапазон — из справочника: low < high, порядок величин реальный."""
     for item in CATEGORIES:
-        assert 30 <= item["low"] < item["high"] <= 1500, item["code"]
+        assert 5 <= item["low"] < item["high"] <= 400, item["code"]
         assert (item["high"] - item["low"]) / item["high"] < 0.85, item["code"]
 
 
@@ -83,7 +83,7 @@ def test_classify_humor_is_cheap():
         texts=["Смешные коты", "Прикол дня"],
     )
     assert result.code == "humor"
-    assert result.cpm_high <= 150  # дешёвая ниша: 140 ₽ (без доп. скидки)
+    assert result.cpm_high <= 50  # дешёвая ниша: 45 ₽ за 1000 подписчиков
 
 
 def test_classify_realty_is_expensive():
@@ -93,8 +93,8 @@ def test_classify_realty_is_expensive():
         texts=["Квартиры в новостройках", "Ипотека под 6%"],
     )
     assert result.code == "realty"
-    assert result.cpm_low >= 450  # 450 ₽ (без доп. скидки)
-    assert result.cpm_mid >= 750  # (450 + 1050) / 2
+    assert result.cpm_low >= 150  # 150 ₽ за 1000 подписчиков
+    assert result.cpm_mid >= 250  # (150 + 350) / 2
 
 
 def test_classify_unknown_channel_returns_no_label():
@@ -139,13 +139,13 @@ def test_cpm_range_crypto_above_median():
 def test_cpm_range_matches_price_list():
     """Диапазоны — рыночные цены TeleTarget без доп. скидки."""
     crypto = cpm_range("crypto")
-    assert crypto["low"] == 220
-    assert crypto["mid"] == 370
-    assert crypto["high"] == 520
+    assert crypto["low"] == 40
+    assert crypto["mid"] == 100
+    assert crypto["high"] == 160
     law = cpm_range("law")
-    assert law["low"] == 500
-    assert law["mid"] == 850  # (500 + 1200) / 2
-    assert law["high"] == 1200
+    assert law["low"] == 170
+    assert law["mid"] == 285  # (170 + 400) / 2
+    assert law["high"] == 400
 
 
 def test_auto_ctr_follows_niche_demand():
@@ -163,33 +163,36 @@ def test_build_theme_uses_posts_and_description():
     posts = [{"text": "Биткоин вырос"}, {"text": "Альткоины падают"}]
     theme = analyzer._build_theme(entity, posts)
     assert theme["code"] == "crypto"
-    assert theme["cpm"]["mid"] > 300
+    assert theme["cpm"]["mid"] == cpm_range("crypto")["mid"]
     assert theme["total_posts"] == 2
 
 
-def test_build_ad_price_from_mature_reach():
+def test_build_ad_price_from_subscribers():
     analyzer = make_analyzer()
-    theme = {"code": "crypto", "label": "Крипта / трейдинг", "cpm": {"low": 1270, "mid": 1960, "high": 2650}}
+    theme = {"code": "crypto", "label": "Крипта / трейдинг", "cpm": {"low": 40, "mid": 100, "high": 160}}
     period = {"mature_median_views": 10000, "mature_avg_views": 11000}
     ad = analyzer._build_ad(theme=theme, period=period, subscribers=100000)
     assert ad is not None
     assert ad["reach_estimate"] == 10000
-    # 10 000 × 1960 / 1000 = 19 600 ₽
-    assert ad["price"]["mid"] == 19500 or ad["price"]["mid"] == 20000
-    assert ad["price"]["low"] < ad["price"]["mid"] < ad["price"]["high"]
-    assert ad["cpm"]["mid"] == 1960
+    # 100 000 × 100 / 1000 = 10 000 ₽
+    assert ad["price"]["low"] == 4000
+    assert ad["price"]["mid"] == 10000
+    assert ad["price"]["high"] == 16000
+    assert ad["cpm"]["mid"] == 100
+    assert ad["price_per_1000_subscribers"] == 100
     assert "Просмотры ≠ уникальные люди" in ad["disclaimer"]
 
 
-def test_build_ad_returns_none_without_reach():
+def test_build_ad_returns_none_without_reach_or_subscribers():
     analyzer = make_analyzer()
-    assert analyzer._build_ad(theme={"cpm": {"mid": 700}}, period=None, subscribers=None) is None
-    assert analyzer._build_ad(theme={"cpm": {"mid": 700}}, period={}, subscribers=None) is None
+    assert analyzer._build_ad(theme={"cpm": {"mid": 100}}, period=None, subscribers=100000) is None
+    assert analyzer._build_ad(theme={"cpm": {"mid": 100}}, period={}, subscribers=100000) is None
+    assert analyzer._build_ad(theme={"cpm": {"mid": 100}}, period={"mature_median_views": 10000}, subscribers=None) is None
 
 
 def test_build_ad_cheap_theme_cheaper_price():
     analyzer = make_analyzer()
     period = {"mature_median_views": 10000}
-    cheap = analyzer._build_ad(theme={"cpm": {"low": 200, "mid": 320, "high": 430}}, period=period, subscribers=None)
-    pricey = analyzer._build_ad(theme={"cpm": {"low": 1270, "mid": 1960, "high": 2650}}, period=period, subscribers=None)
+    cheap = analyzer._build_ad(theme={"cpm": {"low": 10, "mid": 20, "high": 45}}, period=period, subscribers=100000)
+    pricey = analyzer._build_ad(theme={"cpm": {"low": 120, "mid": 200, "high": 280}}, period=period, subscribers=100000)
     assert pricey["price"]["mid"] > cheap["price"]["mid"] * 3

@@ -28,8 +28,8 @@ function makePayload(username, title, { reach = 10000, price = 20000, risk = 20 
     entity: { title, username, type: "channel", type_label: "Канал", subscribers: 100000 },
     stats: { posts_analyzed: 50, avg_views: reach, median_views: reach, er_percent: 10, cv_percent: 20, views_series: [1, 2, 3, 4] },
     period: { requested_days: 90, actual_days: 90, mature_after_days: 7, mature_posts: 40, mature_median_views: reach, slices: [], truncated_by_limit: false },
-    theme: { label: "Крипта / трейдинг", confidence: 0.8, matches: 30, total_posts: 50, cpm: { low: 1000, mid: 2000, high: 3000 } },
-    ad: { reach_estimate: reach, price: { low: price * 0.65, mid: price, high: price * 1.35 }, cpm: { low: 1000, mid: 2000, high: 3000 }, reach_per_1000_subscribers: 100, disclaimer: "x" },
+    theme: { label: "Крипта / трейдинг", confidence: 0.8, matches: 30, total_posts: 50, cpm: { low: 40, mid: 100, high: 160 } },
+    ad: { reach_estimate: reach, price: { low: price * 0.65, mid: price, high: price * 1.35 }, cpm: { low: 40, mid: 100, high: 160 }, reach_per_1000_subscribers: 100, disclaimer: "x" },
     risk: { score: risk, level: risk >= 60 ? "high" : risk >= 30 ? "medium" : "low", label: "Оценка", summary: "ок", signals: [], confidence: "high" },
     chat_quality: null, notes: [], warnings: []
   };

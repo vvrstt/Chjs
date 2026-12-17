@@ -38,9 +38,9 @@ window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventL
 window.CHJS_CONFIG = { API_BASE_URL: "https://api.test" };
 
 const payloads = [
-  makePayload({ username: "alpha", title: "Alpha", subscribers: 100000, reach: 10000, er: 10, risk: 20, cpm: 1960, price: 19600 }),
-  makePayload({ username: "beta", title: "Beta", subscribers: 50000, reach: 15000, er: 30, risk: 45, cpm: 700, price: 10500 }),
-  makePayload({ username: "gamma", title: "Gamma", subscribers: 200000, reach: 5000, er: 2.5, risk: 70, cpm: 320, price: 1600 })
+  makePayload({ username: "alpha", title: "Alpha", subscribers: 100000, reach: 10000, er: 10, risk: 20, cpm: 100, price: 10000 }),
+  makePayload({ username: "beta", title: "Beta", subscribers: 50000, reach: 15000, er: 30, risk: 45, cpm: 70, price: 3500 }),
+  makePayload({ username: "gamma", title: "Gamma", subscribers: 200000, reach: 5000, er: 2.5, risk: 70, cpm: 160, price: 32000 })
 ];
 let idx = 0;
 // Подписка и витрина тарифов подгружаются на старте и иначе съедят ответы

@@ -32,7 +32,7 @@ function row(title, { views = 10000, price = 20000, share = 10, cpc = 100, risk 
       subscribers: 100000,
       median_views: views,
       price: { low: price * 0.6, mid: price, high: price * 1.4 },
-      cpm: { low: 1000, mid: 2000, high: 3000 },
+      cpm: { low: 40, mid: 100, high: 160 },
       ad_share_percent: share,
       ad_drop_percent: 30,
       ctr_percent: 2,

@@ -241,8 +241,9 @@ def _summary(
 def merge_into_ad(ad: dict[str, Any] | None, load: dict[str, Any]) -> dict[str, Any] | None:
     """Подмешивает рекламную нагрузку в блок цены и пересчитывает ожидание.
 
-    Цена считается от того охвата, который реально получает рекламодатель,
-    а не от общей медианы канала.
+    Цена считается по подписчикам; просадка рекламы уменьшает её
+    множителем expected/organic. Охват отдельно обновляется на
+    ожидаемый рекламный — от него зависят клики и CPC.
     """
 
     if ad is None:
@@ -252,16 +253,14 @@ def merge_into_ad(ad: dict[str, Any] | None, load: dict[str, Any]) -> dict[str, 
         ad["ad_load"] = load
         return ad
 
-    cpm = ad.get("cpm") or {}
-    mid = cpm.get("mid")
-    if mid:
-        price = ad.get("price") or {}
-        low, high = cpm.get("low"), cpm.get("high")
+    price = ad.get("price") or {}
+    organic = load.get("organic_median_views")
+    if organic and expected != organic:
+        ratio = expected / organic
+        for key in ("low", "mid", "high"):
+            if price.get(key) is not None:
+                price[key] = _round_money(price[key] * ratio)
         ad["price_from_ads"] = True
-        if low and high:
-            price["low"] = _round_money(expected * low / 1000)
-            price["high"] = _round_money(expected * high / 1000)
-        price["mid"] = _round_money(expected * mid / 1000)
 
     old_reach = ad.get("reach_estimate")
     if old_reach and expected != old_reach:
@@ -272,8 +271,8 @@ def merge_into_ad(ad: dict[str, Any] | None, load: dict[str, Any]) -> dict[str, 
     if ctr.get("percent"):
         clicks = int(round(expected * ctr["percent"] / 100))
         ctr["clicks"] = clicks
-        if clicks and mid:
-            ctr["cpc"] = round(expected * mid / 1000 / clicks, 1)
+        if clicks and price.get("mid"):
+            ctr["cpc"] = round(price["mid"] / clicks, 1)
 
     ad["ad_load"] = load
     return ad
@@ -340,9 +339,9 @@ def build_trend(slices: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-# CPC ниши. Закупщик мыслит не только CPM: итоговая стоимость перехода
-# считается как CPM / 1000 × (100 / CTR). При CPM крипты ~2380 ₽ и
-# CTR 2 % это ≈ 119 ₽ за переход; в дорогих B2B-нишах цена доходит до 200 ₽.
+# CPC ниши. Закупщик мыслит не только CPM: цену перехода считает анализатор
+# как цена поста (подписчики × CPM / 1000) ÷ прогноз переходов (охват × CTR).
+# В дорогих B2B-нишах цена доходит до 200 ₽ за переход.
 # Ориентир — эвристика от тех же рыночных обзоров, что и CPM; при
 # накоплении реальных закупок таблицу стоит заменить на свои данные.
 CPC_BENCHMARK_RUB: dict[str, float] = {
@@ -384,17 +383,16 @@ CPC_BENCHMARK_RUB: dict[str, float] = {
 DEFAULT_CPC = 120.0
 
 
-def cpc_benchmark(theme_code: str | None, cpm_mid: float | None, ctr_percent: float | None) -> dict[str, Any]:
-    """Сравнивает цену перехода канала с ориентиром по нише.
+def cpc_benchmark(theme_code: str | None, cpc: float | None) -> dict[str, Any]:
+    """Сравнивает готовую цену перехода канала с ориентиром по нише.
 
-    Возвращает расчётный CPC канала (по его CPM и CTR), рыночный ориентир
-    для ниши и отклонение в процентах: минус — дешевле рынка.
+    Возвращает CPC канала, рыночный ориентир для ниши и отклонение
+    в процентах: минус — дешевле рынка.
     """
 
-    if not cpm_mid or not ctr_percent:
+    if not cpc:
         return {"available": False}
 
-    cpc = round(cpm_mid / 1000 * (100 / ctr_percent), 1)
     benchmark = CPC_BENCHMARK_RUB.get(theme_code or "", DEFAULT_CPC)
     delta = round((cpc - benchmark) / benchmark * 100, 1)
 

@@ -47,14 +47,14 @@ const payload = {
     { index: 1, posts: 20, median_views: 10500 },
     { index: 2, posts: 20, median_views: 9800 }
   ], truncated_by_limit: false },
-  theme: { code: "crypto", label: "Крипта / трейдинг", confidence: 0.82, matches: 45, total_posts: 60, demand: "очень высокий", cpm: { low: 2000, mid: 3400, high: 6240 } },
+  theme: { code: "crypto", label: "Крипта / трейдинг", confidence: 0.82, matches: 45, total_posts: 60, demand: "очень высокий", cpm: { low: 40, mid: 100, high: 160 } },
   ad: {
     reach_estimate: 10000,
-    price: { low: 20000, mid: 34000, high: 62400, currency: "RUB" },
-    cpm: { low: 2000, mid: 3400, high: 6240, unit: "RUB/1000 просмотров" },
-    ctr: { percent: 2, source: "theme", reason: "спрос в нише: очень высокий", clicks: 200, cpc: 170 },
+    price: { low: 4000, mid: 10000, high: 16000, currency: "RUB" },
+    cpm: { low: 40, mid: 100, high: 160, unit: "RUB/1000 подписчиков" },
+    ctr: { percent: 2, source: "theme", reason: "спрос в нише: очень высокий", clicks: 200, cpc: 50 },
     reach_per_1000_subscribers: 10,
-    revenue_per_1000_views: 1.96,
+    price_per_1000_subscribers: 100,
     disclaimer: "Ориентир для торга, а не приговор: цена зависит от формата, нативности, эксклюзивности и сезона. Просмотры ≠ уникальные люди."
   },
   risk: { score: 25, level: "low", label: "Низкий риск", summary: "ок", signals: [], confidence: "high" },
@@ -77,7 +77,7 @@ whenReady(win, () => {
     const labels = [...doc.querySelectorAll(".potential__metric-label")].map((n) => n.textContent);
     check("показан ожидаемый охват", labels.includes("Ожидаемый охват"));
     check("показан ориентир цены", labels.includes("Ориентир цены"));
-    check("показан CPM ниши", labels.includes("CPM ниши"));
+    check("показана цена ниши за 1000 подписчиков", labels.includes("Цена ниши (за 1000 подписчиков)"));
     check("показан рекламный рейтинг", labels.includes("Рекламный рейтинг"));
 
     const ratingText = [...doc.querySelectorAll(".potential__metric")].find((n) => n.textContent.indexOf("Рекламный рейтинг") >= 0);
@@ -97,7 +97,7 @@ whenReady(win, () => {
     check("дешевле рынка распознано", /Дешевле рынка/.test(doc.getElementById("potVerdict").textContent));
 
     // Цена в рынке
-    price.value = "34000";
+    price.value = "10000";
     price.dispatchEvent(new win.Event("input", { bubbles: true }));
     check("цена в рынке", /в рынке/i.test(doc.getElementById("potVerdict").textContent));
 
