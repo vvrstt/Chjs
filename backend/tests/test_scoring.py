@@ -7,8 +7,13 @@ from backend.analyzer import (
     TelegramAnalyzer,
     _audience_signals,
     _build_risk,
+    _copy_paste_reaction_signal,
+    _extract_contact,
     _language_distribution,
+    _reach_step_signal,
+    _scam_ad_signal,
     _text_language,
+    _tier,
     _post_signals,
     _signal,
     _slice_signals,
@@ -89,7 +94,7 @@ def test_low_reach_flagged_for_channel():
         "channel", stats, subscribers=200_000, reactions_enabled=True, comments_enabled=False
     )
     codes = {signal.code for signal in signals}
-    assert "very_low_reach" in codes
+    assert "er_dead" in codes
 
 
 def test_healthy_channel_has_no_high_signals():
@@ -244,7 +249,8 @@ def test_chat_gets_no_low_reach_signal():
     chat = _post_signals(
         "supergroup", stats, subscribers=None, reactions_enabled=None, comments_enabled=False, is_chat=True
     )
-    assert "very_low_reach" not in {item.code for item in chat}
+    chat_codes = {item.code for item in chat}
+    assert not {"er_dead", "er_low", "er_spike"} & chat_codes
 
 
 # --- окно по дате, срезы, зрелые посты -------------------------------------
@@ -422,3 +428,88 @@ def test_reach_of_prefers_ad_then_period():
     assert analyzer._reach_of({"ad": {"reach_estimate": 100}}) == 100
     assert analyzer._reach_of({"period": {"mature_median_views": 200}}) == 200
     assert analyzer._reach_of({}) is None
+
+
+# --- сегментный скоринг и новые антифрод-сигналы ---------------------------
+
+
+def test_tier_boundaries():
+    assert _tier(None) == "micro"
+    assert _tier(4999) == "micro"
+    assert _tier(5000) == "medium"
+    assert _tier(50_000) == "medium"
+    assert _tier(50_001) == "large"
+
+
+def test_er_dead_for_micro_channel():
+    stats = {"avg_views": 50, "posts_with_views": 10, "cv_percent": 40.0, "er_percent": 5.0}
+    signals = _post_signals(
+        "channel", stats, subscribers=1000, reactions_enabled=True, comments_enabled=False
+    )
+    assert "er_dead" in {item.code for item in signals}
+
+
+def test_er_low_and_spike_for_large_channel():
+    low_stats = {"avg_views": 3000, "posts_with_views": 10, "cv_percent": 40.0, "er_percent": 3.0}
+    low_signals = _post_signals(
+        "channel", low_stats, subscribers=100_000, reactions_enabled=True, comments_enabled=False
+    )
+    assert "er_low" in {item.code for item in low_signals}
+
+    spike_stats = {
+        "avg_views": 35_000,
+        "posts_with_views": 10,
+        "cv_percent": 40.0,
+        "er_percent": 35.0,
+    }
+    spike_signals = _post_signals(
+        "channel", spike_stats, subscribers=100_000, reactions_enabled=True, comments_enabled=False
+    )
+    assert "er_spike" in {item.code for item in spike_signals}
+
+    # Высокочастотный канал: пороги ниже в 1.5 раза, ER 25% уже подозрителен.
+    frequent_stats = dict(spike_stats, er_percent=25.0, posts_per_day=20.0)
+    frequent_signals = _post_signals(
+        "channel", frequent_stats, subscribers=100_000, reactions_enabled=True, comments_enabled=False
+    )
+    assert "er_spike" in {item.code for item in frequent_signals}
+
+
+def test_normal_er_gives_no_er_signals():
+    stats = {"avg_views": 10_000, "posts_with_views": 10, "cv_percent": 40.0, "er_percent": 10.0}
+    signals = _post_signals(
+        "channel", stats, subscribers=100_000, reactions_enabled=True, comments_enabled=False
+    )
+    assert not {"er_dead", "er_low", "er_spike"} & {item.code for item in signals}
+
+
+def test_copy_paste_reaction_signal():
+    profile = {"👍": 8, "🔥": 2}
+    posts = [{"reaction_emojis": dict(profile)} for _ in range(5)]
+    assert _copy_paste_reaction_signal(posts) is not None
+    assert _copy_paste_reaction_signal(posts[:3]) is None
+
+
+def test_reach_step_signal():
+    now = datetime.now(timezone.utc)
+    posts = [
+        {"views": 3000, "date": now - timedelta(days=10)}
+        for _ in range(5)
+    ] + [
+        {"views": 1000, "date": now - timedelta(days=20)}
+        for _ in range(5)
+    ]
+    assert _reach_step_signal(posts) is not None
+
+
+def test_scam_ad_signal():
+    posts = [{"text": "Казино онлайн! Переходи и забирай бонус, #реклама"}]
+    signal, words = _scam_ad_signal(posts)
+    assert signal is not None
+    assert "казино" in words
+
+
+def test_extract_contact():
+    assert _extract_contact("По вопросам рекламы: @manager_x", "@channel") == "@manager_x"
+    assert _extract_contact("@channel", "@channel") is None
+    assert _extract_contact("Привет @other @third", "@channel") is None

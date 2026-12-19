@@ -122,6 +122,17 @@ whenReady(win, () => {
     check("валюты только RUB и USD", currencies.join(",") === "RUB,USD");
     check("евро отсутствует", !/€/.test(doc.getElementById("potCurrency").textContent));
 
+    // CSV: 23 колонки и формулы
+    const csvApi = win.ChjsCsv;
+    check("csvNum: дробь с запятой", Boolean(csvApi) && csvApi.csvNum(3.5) === "3,5");
+    const csvLines = csvApi ? csvApi.buildCsvRow(payload).split("\r\n") : [];
+    check("CSV: 23 заголовка", csvLines.length === 2 && csvLines[0].split(";").length === 23);
+    check("CSV: формула факт CPM", csvLines.length === 2 && /=IF\(N2>0/.test(csvLines[1]));
+    const injected = csvApi
+      ? csvApi.buildCsvRow({ ...payload, entity: { ...payload.entity, title: "=1+1" } }).split("\r\n")[1]
+      : "";
+    check("CSV: инъекция формулы в названии экранирована", injected.startsWith("'=1+1;"));
+
     // Чат: реклама не показывается
     const chatPayload = { ...payload, ad: null, theme: null, entity: { ...payload.entity, type: "supergroup", type_label: "Супергруппа" },
       capabilities: { has_subscribers: false, has_views: true, has_reactions: true, has_er: false, has_reach: false, subscriber_label: "Участники", views_label: "Просмотры сообщений" } };

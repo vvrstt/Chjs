@@ -47,13 +47,13 @@ from telethon.tl.types import (
 )
 
 try:  # поддержка и пакетного импорта (backend.analyzer), и плоского (analyzer)
-    from .traffic import analyze_ad_load, build_trend, cpc_benchmark, merge_into_ad
+    from .traffic import analyze_ad_load, build_trend, cpc_benchmark, detect_ad, merge_into_ad
 except ImportError:  # pragma: no cover - зависит от способа запуска
-    from traffic import analyze_ad_load, build_trend, cpc_benchmark, merge_into_ad
+    from traffic import analyze_ad_load, build_trend, cpc_benchmark, detect_ad, merge_into_ad
 try:  # поддержка и пакетного импорта (backend.analyzer), и плоского (analyzer)
-    from .themes import auto_ctr, classify as classify_theme
+    from .themes import _category, _normalize, _score_text, auto_ctr, classify as classify_theme
 except ImportError:  # pragma: no cover - зависит от способа запуска
-    from themes import auto_ctr, classify as classify_theme
+    from themes import _category, _normalize, _score_text, auto_ctr, classify as classify_theme
 
 logger = logging.getLogger("chjs.analyzer")
 
@@ -74,6 +74,23 @@ SLICE_COUNT = 3
 # Пост «зрелый», если ему больше недели: у свежих просмотры ещё не набраны,
 # и они занижают медиану охвата.
 MATURE_AFTER_DAYS = 7
+
+# Сегменты каналов по размеру и пороги скоринга (значения — % или доли).
+TIERS: dict[str, dict[str, Any]] = {
+    "micro":  {"er_normal": (25.0, 70.0), "er_dead": 10.0, "er_suspicion": 85.0, "cv_shelf": 12.0, "velocity": 75.0, "ratio": 15.0},
+    "medium": {"er_normal": (12.0, 35.0), "er_dead": 5.0,  "er_suspicion": 50.0, "cv_shelf": 8.0,  "velocity": 65.0, "ratio": 25.0},
+    "large":  {"er_normal": (5.0, 20.0),  "er_dead": 2.5,  "er_suspicion": 30.0, "cv_shelf": 5.0,  "velocity": 55.0, "ratio": 40.0},
+}
+
+
+def _tier(subscribers: int | None) -> str:
+    """Сегмент канала по числу подписчиков: micro / medium / large."""
+    if not subscribers or subscribers < 5000:
+        return "micro"
+    if subscribers <= 50000:
+        return "medium"
+    return "large"
+
 
 TYPE_LABELS = {
     "channel": "Канал",
@@ -429,6 +446,26 @@ def _date_str(value: datetime | None) -> str | None:
     return value.date().isoformat() if value else None
 
 
+_MENTION_RE = re.compile(r"@([a-zA-Z][a-zA-Z0-9_]{3,31})")
+_CONTACT_HINTS = ("реклама", "менеджер", "сотрудничество", "по вопросам", "прайс", "админ")
+
+
+def _extract_contact(about: str, own_username: str | None) -> str | None:
+    """@username менеджера по рекламе из about (рядом с ключевыми словами), иначе None."""
+    text = about or ""
+    own = (own_username or "").lstrip("@").lower()
+    lowered = text.lower()
+    for hint in _CONTACT_HINTS:
+        idx = lowered.find(hint)
+        if idx != -1:
+            window = text[max(0, idx - 80): idx + 120]
+            for m in _MENTION_RE.finditer(window):
+                name = m.group(1)
+                if name.lower() != own:
+                    return "@" + name
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Скоринг (чистые функции — легко тестируются без сети)
 # ---------------------------------------------------------------------------
@@ -480,6 +517,7 @@ def _post_signals(
     reactions_enabled: bool | None,
     comments_enabled: bool,
     is_chat: bool = False,
+    theme_code: str | None = None,
 ) -> list[Signal]:
     signals: list[Signal] = []
     avg_views = stats.get("avg_views")
@@ -496,63 +534,22 @@ def _post_signals(
     if kind == "channel" and subscribers and subscribers >= 300:
         er = stats.get("er_percent")
         if er is not None:
-            if er < 1.0:
-                signals.append(
-                    _signal(
-                        "very_low_reach",
-                        "Аномально низкий охват",
-                        f"Средние просмотры — {_num(avg_views)} при {_num(subscribers)} "
-                        f"подписчиках: ER {_pct(er, 2)}. Меньше 1% подписчиков видят посты — "
-                        "частая картина при накрутке подписчиков.",
-                        28,
-                        "high",
-                    )
-                )
-            elif er < 3.0:
-                signals.append(
-                    _signal(
-                        "low_reach",
-                        "Низкий охват аудитории",
-                        f"ER {_pct(er, 2)} — заметно ниже типичных 10–40% для живого канала. "
-                        "Возможны неактивные или накрученные подписчики.",
-                        16,
-                        "medium",
-                    )
-                )
-            elif er < 6.0:
-                signals.append(
-                    _signal(
-                        "reduced_reach",
-                        "Пониженный охват",
-                        f"ER {_pct(er, 2)} ниже среднего. Само по себе не приговор, "
-                        "но в сумме с другими признаками усиливает риск.",
-                        7,
-                        "low",
-                    )
-                )
-            elif er > 250.0:
-                signals.append(
-                    _signal(
-                        "very_high_reach",
-                        "Охват в разы выше числа подписчиков",
-                        f"Средние просмотры {_num(avg_views)} при {_num(subscribers)} "
-                        f"подписчиках (ER {_pct(er, 0)}). Вирусный пост объясняет часть скачка, "
-                        "но систематическое превышение может указывать на накрутку просмотров.",
-                        12,
-                        "medium",
-                    )
-                )
-            elif er > 120.0:
-                signals.append(
-                    _signal(
-                        "high_reach",
-                        "Нетипично высокий охват",
-                        f"ER {_pct(er, 0)}: просмотров больше, чем подписчиков. "
-                        "Проверьте, не накручены ли просмотры через ботов или рекламу.",
-                        5,
-                        "low",
-                    )
-                )
+            tier = _tier(subscribers)
+            t = TIERS[tier]
+            normal_low, normal_high = t["er_normal"]
+            dead, suspicion = t["er_dead"], t["er_suspicion"]
+            # Поправка на высокочастотные каналы: >15 постов/день -> пороги ниже в 1.5 раза.
+            if (stats.get("posts_per_day") or 0) > 15:
+                normal_low /= 1.5
+                dead /= 1.5
+                normal_high /= 1.5
+                suspicion /= 1.5
+            if er < dead:
+                signals.append(_signal("er_dead", "Мёртвый охват", f"ER {_pct(er,2)} при {_num(subscribers)} подписчиках — ниже порога «мёртвой» аудитории для {tier}-сегмента ({_pct(dead,1)}). Похоже на массовую накрутку подписчиков.", 28, "high"))
+            elif er < normal_low:
+                signals.append(_signal("er_low", "Низкий охват", f"ER {_pct(er,2)} ниже нормы для {tier}-сегмента (норма {_pct(normal_low,1)}–{_pct(normal_high,1)}).", 16, "medium"))
+            elif er > suspicion:
+                signals.append(_signal("er_spike", "Аномально высокий охват", f"ER {_pct(er,0)} выше порога подозрения {_pct(suspicion,0)} для {tier}-сегмента — возможна накрутка просмотров.", 18, "high"))
 
     # 2. Слишком ровные просмотры / аномальные скачки.
     if posts_with_views >= 8 and cv is not None:
@@ -660,7 +657,195 @@ def _post_signals(
             )
         )
 
+    # 4. Сегментные антифрод-сигналы (только для каналов).
+    if kind == "channel":
+        tier = _tier(subscribers)
+        t = TIERS[tier]
+        cv_mature = stats.get("cv_mature_percent")
+        if posts_with_views >= 10 and cv_mature is not None and cv_mature < t["cv_shelf"]:
+            signals.append(
+                _signal(
+                    "cv_shelf",
+                    "Ровная «полка» просмотров",
+                    f"Коэффициент вариации зрелых постов {_pct(cv_mature)} — ниже порога "
+                    f"{_pct(t['cv_shelf'])} для {tier}-сегмента. Живая аудитория так ровно не смотрит.",
+                    30,
+                    "high",
+                )
+            )
+
+        fastest = stats.get("fastest_hour_share")
+        if fastest is not None and fastest > t["velocity"]:
+            signals.append(
+                _signal(
+                    "fast_hour",
+                    "Подозрительно быстрый набор охвата",
+                    f"Пост младше часа уже набрал {_pct(fastest,0)} медианного охвата "
+                    f"(порог {_pct(t['velocity'],0)}).",
+                    35,
+                    "high",
+                )
+            )
+
+        ratio = stats.get("reactions_per_repost")
+        if reactions_per_1000 > 15 and ratio is not None:
+            threshold = t["ratio"]
+            # В крипте/инвестициях/бизнесе репостов меньше по природе ниши.
+            if theme_code in {"crypto", "invest", "business"}:
+                threshold /= 2
+            if ratio > threshold:
+                signals.append(
+                    _signal(
+                        "reactions_reposts_ratio",
+                        "Реакций много, репостов мало",
+                        f"На 1 репост приходится {ratio:.0f} реакций (порог {threshold:g}) — "
+                        "похоже на докупленные реакции.",
+                        10,
+                        "medium",
+                    )
+                )
+
     return signals
+
+
+def _copy_paste_reaction_signal(posts: list[dict[str, Any]]) -> Signal | None:
+    """5+ подряд постов с одинаковым набором эмодзи и расхождением пропорций <10%."""
+    run_length = 0
+    previous: dict[str, float] | None = None
+    for post in posts:
+        raw = post.get("reaction_emojis") or {}
+        total = sum(raw.values())
+        profile = {emoji: count / total for emoji, count in raw.items()} if total > 0 else None
+        if profile is None:
+            run_length = 0
+            previous = None
+            continue
+        similar = (
+            previous is not None
+            and set(profile) == set(previous)
+            and max(abs(profile[emoji] - previous[emoji]) for emoji in profile) < 0.10
+        )
+        if similar:
+            run_length += 1
+        else:
+            run_length = 1
+        previous = profile
+        if run_length >= 5:
+            return _signal(
+                "reaction_packets",
+                "Копипаст-пакеты реакций",
+                f"Подряд {run_length} постов имеют одинаковый набор эмодзи и почти "
+                "не меняющиеся пропорции реакций — похоже на закупленные пакеты реакций.",
+                25,
+                "high",
+            )
+    return None
+
+
+def _reach_step_signal(posts: list[dict[str, Any]]) -> Signal | None:
+    """Медиана 10 новых зрелых постов > 200% от медианы постов старше 14 дней."""
+    now = datetime.now(timezone.utc)
+    cutoff_7 = now - timedelta(days=MATURE_AFTER_DAYS)
+    cutoff_14 = now - timedelta(days=14)
+    new_posts: list[tuple[datetime, float]] = []
+    old_views: list[float] = []
+    for post in posts:
+        date = _safe_date(post.get("date"))
+        views = post.get("views")
+        if date is None or views is None:
+            continue
+        if cutoff_14 < date <= cutoff_7:
+            new_posts.append((date, views))
+        elif date <= cutoff_14:
+            old_views.append(views)
+    if not new_posts or not old_views:
+        return None
+    new_views = [views for _, views in sorted(new_posts, key=lambda item: item[0], reverse=True)[:10]]
+    new_median = statistics.median(new_views)
+    old_median = statistics.median(old_views)
+    if old_median > 0 and new_median > 2.0 * old_median:
+        return _signal(
+            "reach_step",
+            "Резкая ступенька охвата",
+            f"Медиана свежих зрелых постов ({_num(new_median)}) более чем вдвое выше "
+            f"медианы постов старше 14 дней ({_num(old_median)}) — охват резко вырос.",
+            20,
+            "medium",
+        )
+    return None
+
+
+def _theme_shift_signal(posts: list[dict[str, Any]], theme_code: str | None) -> Signal | None:
+    """Смена тематики: категория 5 самых старых постов отличается от категории 5 новых."""
+    dated = [
+        post
+        for post in posts
+        if post.get("date") is not None and (post.get("text") or "").strip()
+    ]
+    if len(dated) < 10:
+        return None
+    ordered = sorted(dated, key=lambda post: post["date"])
+    old_scores = _score_text(" ".join(post.get("text") or "" for post in ordered[:5]))
+    new_scores = _score_text(" ".join(post.get("text") or "" for post in ordered[-5:]))
+    if not old_scores or not new_scores:
+        return None
+    old_top = max(old_scores, key=old_scores.get)
+    new_top = max(new_scores, key=new_scores.get)
+    if old_top == new_top:
+        return None
+    if theme_code and new_top != theme_code:
+        return None
+    return _signal(
+        "theme_shift",
+        "Канал сменил тематику",
+        f"Старые посты относятся к тематике «{_category(old_top)['label']}», "
+        f"свежие — к «{_category(new_top)['label']}»: "
+        "прежняя аудитория могла «остыть», а охват — просесть.",
+        15,
+        "medium",
+    )
+
+
+SCAM_AD_WORDS = (
+    "казино",
+    "сигналы",
+    "схема",
+    "темка",
+    "арбитраж",
+    "ставка",
+    "выигрыш",
+    "легкие деньги",
+    "раскрутка счета",
+)
+
+
+def _scam_ad_signal(posts: list[dict[str, Any]]) -> tuple[Signal | None, list[str]]:
+    """Стоп-слова в рекламных постах: казино/сигналы/схема и т.п. Возвращает (сигнал, найденные слова)."""
+    found: list[str] = []
+    for post in posts:
+        text = post.get("text") or ""
+        if not text or not detect_ad(text).is_ad:
+            continue
+        lowered = _normalize(text)
+        for word in SCAM_AD_WORDS:
+            normalized_word = _normalize(word)
+            if normalized_word in found:
+                continue
+            if re.search(
+                r"(?<![а-яa-z])" + re.escape(normalized_word) + r"(?![а-яa-z])",
+                lowered,
+            ):
+                found.append(normalized_word)
+    if not found:
+        return None, []
+    signal = _signal(
+        "scam_ad_words",
+        "Стоп-слова выжженной/скам-аудитории в рекламе",
+        "Найдено: " + ", ".join(found) + ".",
+        25,
+        "high",
+    )
+    return signal, found
 
 
 def _slice_signals(period: dict[str, Any] | None) -> list[Signal]:
@@ -1081,6 +1266,49 @@ class TelegramAnalyzer:
             )
             return dict(result, cached=False)
 
+    async def watch_target(self, target_value: str) -> dict[str, Any]:
+        """Резолвит канал и берёт последний пост с просмотрами для слежки."""
+        async with self._semaphore:
+            if time.monotonic() < self._cooldown_until:
+                raise AnalyzerError(
+                    "Telegram ограничил частоту запросов. Повторите позже.",
+                    code="flood_wait",
+                    http_status=429,
+                    retry_after=int(self._cooldown_until - time.monotonic()) + 1,
+                )
+            try:
+                entity = await self.client.get_entity("@" + target_value)
+                if not getattr(entity, "broadcast", False):
+                    raise AnalyzerError(
+                        "Слежка доступна только для каналов.",
+                        code="invalid_target",
+                        http_status=400,
+                    )
+                async for msg in self.client.iter_messages(entity, limit=20):
+                    if msg and getattr(msg, "views", None):
+                        return {
+                            "channel_id": entity.id,
+                            "access_hash": entity.access_hash,
+                            "post_id": msg.id,
+                            "title": getattr(entity, "title", "") or "",
+                            "username": getattr(entity, "username", None),
+                            "views": int(msg.views),
+                        }
+            except errors.FloodWaitError as exc:
+                self._cooldown_until = time.monotonic() + int(exc.seconds)
+                raise AnalyzerError(
+                    f"Telegram ограничил частоту запросов. Повторите через "
+                    f"{_wait_human(exc.seconds)}.",
+                    code="flood_wait",
+                    http_status=429,
+                    retry_after=int(exc.seconds),
+                ) from exc
+            raise AnalyzerError(
+                "Нет постов с просмотрами для слежки.",
+                code="no_posts",
+                http_status=400,
+            )
+
     def participant_usernames(self, key: str) -> set[str] | None:
         """Сет username участников чата, собранный при последней проверке (или None)."""
         return self._participant_usernames.get(key)
@@ -1212,11 +1440,13 @@ class TelegramAnalyzer:
             or getattr(entity, "participants_count", None)
             or None
         )
+        comments_enabled = bool(getattr(full, "linked_chat_id", None)) if kind == "channel" else None
         entity_payload = self._entity_payload(
             kind=kind,
             entity=entity,
             about=about,
             subscribers=subscribers,
+            comments_enabled=comments_enabled,
         )
 
         notes: list[str] = []
@@ -1258,8 +1488,7 @@ class TelegramAnalyzer:
             if reactions_enabled is False:
                 notes.append("Реакции в канале отключены — их отсутствие не считается нарушением.")
 
-        comments_enabled = bool(getattr(full, "linked_chat_id", None)) if kind == "channel" else False
-
+        theme = self._build_theme(entity_payload, posts)
         signals = _flag_signals(entity_payload)
         signals += _post_signals(
             kind,
@@ -1268,11 +1497,24 @@ class TelegramAnalyzer:
             reactions_enabled=reactions_enabled,
             comments_enabled=comments_enabled,
             is_chat=kind == "supergroup",
+            theme_code=theme.get("code"),
         )
         if kind == "channel":
             signals += _slice_signals(period)
+            packet = _copy_paste_reaction_signal(posts)
+            if packet:
+                signals.append(packet)
+            step = _reach_step_signal(posts)
+            if step:
+                signals.append(step)
+            shift = _theme_shift_signal(posts, theme.get("code"))
+            if shift:
+                signals.append(shift)
+            scam_sig, scam_words = _scam_ad_signal(posts)
+            if scam_sig:
+                signals.append(scam_sig)
+                notes.append("Красный флаг: в рекламе найдены стоп-слова — " + ", ".join(scam_words) + ".")
 
-        theme = self._build_theme(entity_payload, posts)
         quality = None
         if kind == "supergroup":
             quality = await self._collect_chat_quality(target, entity, posts)
@@ -1392,6 +1634,7 @@ class TelegramAnalyzer:
             reactions_enabled=None,
             comments_enabled=False,
             is_chat=True,
+            theme_code=theme.get("code"),
         )
 
         confidence = _confidence_for("group", stats, quality)
@@ -1500,6 +1743,7 @@ class TelegramAnalyzer:
         entity: Any,
         about: str,
         subscribers: int | None,
+        comments_enabled: bool | None = None,
     ) -> dict[str, Any]:
         username = getattr(entity, "username", None) or None
         created = _safe_date(getattr(entity, "date", None))
@@ -1516,10 +1760,15 @@ class TelegramAnalyzer:
             "title": (getattr(entity, "title", None) or getattr(entity, "first_name", None) or "Без названия").strip(),
             "username": username,
             "link": f"https://t.me/{username}" if username else None,
+            "contact": _extract_contact(about, username),
             "description": (about or "")[:1200],
             "subscribers": subscribers if kind == "channel" else None,
             "participants": subscribers if kind != "channel" else None,
             "created_at": _date_str(created),
+            "age_days": (datetime.now(timezone.utc) - created).days if created else None,
+            "comments_status": (
+                "Открыты" if comments_enabled is True else ("Закрыты" if comments_enabled is False else None)
+            ) if kind == "channel" else None,
             "verified": bool(getattr(entity, "verified", False)),
             "scam": bool(getattr(entity, "scam", False)),
             "fake": bool(getattr(entity, "fake", False)),
@@ -1549,10 +1798,16 @@ class TelegramAnalyzer:
                 if isinstance(message, (MessageEmpty, MessageService)):
                     continue
                 reactions = 0
+                reaction_emojis: dict[str, int] = {}
                 raw_reactions = getattr(message, "reactions", None)
                 if raw_reactions is not None:
                     for item in getattr(raw_reactions, "results", None) or []:
-                        reactions += int(getattr(item, "count", 0) or 0)
+                        count = int(getattr(item, "count", 0) or 0)
+                        reactions += count
+                        reaction = getattr(item, "reaction", None)
+                        emoticon = getattr(reaction, "emoticon", None)
+                        if emoticon and count > 0:
+                            reaction_emojis[emoticon] = reaction_emojis.get(emoticon, 0) + count
 
                 replies = getattr(message, "replies", None)
                 comments = int(getattr(replies, "replies", 0) or 0) if replies else 0
@@ -1569,6 +1824,7 @@ class TelegramAnalyzer:
                     {
                         "views": getattr(message, "views", None),
                         "reactions": reactions,
+                        "reaction_emojis": reaction_emojis,
                         "forwards": int(getattr(message, "forwards", 0) or 0),
                         "comments": comments,
                         "date": message_date,
@@ -1824,11 +2080,15 @@ class TelegramAnalyzer:
             "median_views": None,
             "stdev_views": None,
             "cv_percent": None,
+            "cv_mature_percent": None,
             "min_views": None,
             "max_views": None,
             "avg_reactions": None,
             "avg_forwards": None,
             "avg_comments": None,
+            "reactions_per_repost": None,
+            "fastest_hour_share": None,
+            "new_vs_old_reach_ratio": None,
             "er_percent": None,
             "engagement_percent": None,
             "first_post_at": _date_str(min(dates)) if dates else None,
@@ -1891,6 +2151,61 @@ class TelegramAnalyzer:
             stats["outlier_posts"] = sum(
                 1 for value in views if abs(value - mean_views) / stdev >= 2.5
             )
+
+        # Сегментные метрики считаем только для каналов: в чатах просмотры
+        # означают другое, и сравнивать их с охватом подписчиков нельзя.
+        if kind == "channel":
+            now = datetime.now(timezone.utc)
+            dated_views = [
+                (_safe_date(item.get("date")), item["views"])
+                for item in posts
+                if item.get("views") is not None and item.get("date") is not None
+            ]
+            dated_views = [(post_date, value) for post_date, value in dated_views if post_date]
+
+            mature = [
+                (post_date, value)
+                for post_date, value in dated_views
+                if post_date <= now - timedelta(days=MATURE_AFTER_DAYS)
+            ]
+            recent_mature = sorted(mature, key=lambda pair: pair[0], reverse=True)[:15]
+            if len(recent_mature) >= 5:
+                sample = [value for _, value in recent_mature]
+                sample_mean = statistics.fmean(sample)
+                if sample_mean > 0:
+                    stats["cv_mature_percent"] = round(
+                        statistics.pstdev(sample) / sample_mean * 100, 1
+                    )
+
+            avg_forwards = stats.get("avg_forwards")
+            if stats.get("avg_reactions") is not None and avg_forwards and avg_forwards > 0:
+                stats["reactions_per_repost"] = round(
+                    stats["avg_reactions"] / avg_forwards, 2
+                )
+
+            mature_median = (
+                statistics.median([value for _, value in mature]) if mature else None
+            )
+            hour_cutoff = now - timedelta(minutes=60)
+            fresh_views = [
+                value for post_date, value in dated_views if post_date > hour_cutoff
+            ]
+            if fresh_views and mature_median and mature_median > 0:
+                stats["fastest_hour_share"] = round(
+                    max(fresh_views) / mature_median * 100, 1
+                )
+
+            old_cutoff = now - timedelta(days=14)
+            old_views = [
+                value for post_date, value in dated_views if post_date < old_cutoff
+            ]
+            if recent_mature and old_views:
+                new_median = statistics.median([value for _, value in recent_mature[:10]])
+                old_median = statistics.median(old_views)
+                if old_median > 0:
+                    stats["new_vs_old_reach_ratio"] = round(
+                        new_median / old_median * 100, 1
+                    )
 
         return stats
 

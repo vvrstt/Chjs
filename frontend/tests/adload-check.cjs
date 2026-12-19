@@ -167,12 +167,13 @@ whenReady(win, () => {
       check("CSV: разделитель точка с запятой", /;/.test(csvText || ""));
       check("CSV: заголовок канала", /Крипто-сигналы/.test(csvText || ""));
       check("CSV: доля рекламы", /;35;/.test(csvText || ""));
-      check("CSV: просадка", /66\.7/.test(csvText || ""));
-      check("CSV: CPC и рынок", /41\.2/.test(csvText || "") && /165/.test(csvText || ""));
+      check("CSV: охват рекламы", /;4000;/.test(csvText || ""));
+      check("CSV: справедливая цена и рыночный CPM", /;100;3300;/.test(csvText || ""));
       check("CSV: тренд", /-22/.test(csvText || ""));
       const lines = (csvText || "").replace(/^\ufeff/, "").split("\r\n");
       check("CSV: две строки — шапка и данные", lines.length === 2);
-      check("CSV: колонка CPC ₽", /CPC ₽/.test(lines[0]));
+      check("CSV: 23 колонки", lines[0].split(";").length === 23);
+      check("CSV: колонка Факт CPM", /Факт CPM/.test(lines[0]));
 
       // -- канал без рекламы: блок скрыт ---
       const clean = JSON.parse(JSON.stringify(payload));

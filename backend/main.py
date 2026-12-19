@@ -43,6 +43,14 @@ try:  # запуск и как пакет (uvicorn backend.main:app), и из ba
 except ImportError:  # pragma: no cover
     from tickets import TICKET_HEADER, issue_ticket, verify_ticket
 try:  # запуск и как пакет (uvicorn backend.main:app), и из backend/
+    from .reports import build_report_data, decode_report, encode_report, sign_report, verify_report
+except ImportError:  # pragma: no cover
+    from reports import build_report_data, decode_report, encode_report, sign_report, verify_report
+try:  # запуск и как пакет (uvicorn backend.main:app), и из backend/
+    from .tracker import Tracker
+except ImportError:  # pragma: no cover
+    from tracker import Tracker
+try:  # запуск и как пакет (uvicorn backend.main:app), и из backend/
     from .security import (
         InitDataError,
         RateLimiter,
@@ -98,6 +106,12 @@ class PromoRequest(BaseModel):
 class OverlapRequest(BaseModel):
     a: str = Field(min_length=1, max_length=512)
     b: str = Field(min_length=1, max_length=512)
+    init_data: str | None = None
+    initData: str | None = None
+
+
+class WatchRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=512)
     init_data: str | None = None
     initData: str | None = None
 
@@ -164,12 +178,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings.log_problems()
 
     analyzer: TelegramAnalyzer | None = None
+    tracker: Tracker | None = None
     bot = None
     dispatcher = None
     webhook_task: asyncio.Task[bool] | None = None
     recovery_task: asyncio.Task[None] | None = None
     limiter = RateLimiter(settings.rate_limit_per_minute)
     subscriptions = SubscriptionStore(free_limit=settings.free_analyses_per_week)
+
+    async def notify_tracking(user_id: int, text: str) -> None:
+        if bot is None:
+            return
+        try:
+            await bot.send_message(user_id, text)
+        except Exception:  # noqa: BLE001
+            logger.warning("Не удалось отправить уведомление слежки %s", user_id, exc_info=True)
+
+    def ensure_tracker() -> Tracker | None:
+        nonlocal tracker
+        if tracker is None and analyzer is not None:
+            tracker = Tracker(analyzer.client)
+            if bot is not None:
+                tracker.attach_notify(notify_tracking)
+            tracker.start()
+        return tracker
 
     def apply_stars_purchase(purchase: Any) -> tuple[bool, str]:
         """Зачисляет оплаченный звёздами срок. Вызывается из бота.
@@ -271,6 +303,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return None
         analyzer = candidate
         health_state["telegram"] = "ok"
+        ensure_tracker()
         return analyzer
 
     async def recover_telegram() -> None:
@@ -315,6 +348,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         name="chjs-set-webhook",
                     )
                 health_state["bot"] = "ok"
+                if tracker is not None:
+                    tracker.attach_notify(notify_tracking)
                 # В фоне: реестр звёзд не должен задерживать готовность сервиса.
                 asyncio.create_task(restore_star_purchases(), name="chjs-restore-stars")
             except Exception:  # noqa: BLE001
@@ -356,6 +391,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     await bot.session.close()
                 except Exception:  # noqa: BLE001
                     logger.debug("Ошибка закрытия сессии бота", exc_info=True)
+            if tracker is not None:
+                await tracker.stop()
             if analyzer is not None:
                 await analyzer.stop()
 
@@ -501,11 +538,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             summarize_auth(auth)["name"],
             payload.url,
         )
+        report_payload = encode_report(build_report_data(result))
         return {
             "ok": True,
             "data": result,
             "subscription": subscriptions.commit_analysis(auth.user_id),
+            "report": {
+                "payload": report_payload,
+                "sig": sign_report(report_payload, settings.report_secret),
+            },
         }
+
+    @app.get("/api/report/verify")
+    async def report_verify(request: Request) -> Any:
+        """Проверка подписи гостевого отчёта (без auth)."""
+        payload = request.query_params.get("payload", "")
+        sig = request.query_params.get("sig", "")
+        if not verify_report(payload, sig, settings.report_secret):
+            return _error(400, "invalid_report", "Подпись отчёта недействительна.")
+        return {"ok": True, "data": decode_report(payload)}
 
     # -- пакетная проверка --------------------------------------------------
 
@@ -914,6 +965,93 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 f"Оценка по выборке участников (до {settings.participants_limit} на чат) — ориентировочная."
             ),
         }
+
+    # -- слежка 24 часа ----------------------------------------------------
+
+    @app.post("/api/watch")
+    async def watch_start(request: Request, payload: WatchRequest):
+        auth, error = _auth_or_error(request, payload)
+        if error is not None:
+            return error
+        assert auth is not None
+
+        allowed, retry_after = limiter.check(f"watch:{auth.user_id}")
+        if not allowed:
+            return _error(
+                429,
+                "rate_limited",
+                f"Слишком много запросов. Подождите {retry_after} сек.",
+                retry_after=retry_after,
+            )
+
+        if analyzer is None:
+            await ensure_analyzer(reraise=False)
+        ensure_tracker()
+        if analyzer is None or tracker is None:
+            return _error(
+                503,
+                "analyzer_unavailable",
+                "Telegram-клиент ещё подключается. Повторите через 10–20 секунд.",
+            )
+
+        try:
+            target = normalize_target(payload.url)
+        except InvalidTargetError as exc:
+            return _error(exc.http_status, exc.code, exc.message)
+        if target.get("kind") != "username":
+            return _error(400, "invalid_target", "Слежка доступна только для каналов по @username.")
+
+        from telethon import errors
+        try:
+            target_info = await analyzer.watch_target(target["value"])
+        except AnalyzerError as exc:
+            return _error(
+                exc.http_status,
+                exc.code,
+                exc.message,
+                retry_after=exc.retry_after,
+            )
+        except errors.FloodWaitError as exc:
+            return _error(
+                429,
+                "flood_wait",
+                f"Telegram просит подождать {exc.seconds} сек.",
+                retry_after=exc.seconds,
+            )
+        except errors.ChannelPrivateError:
+            return _error(403, "private_target", "Канал приватный — слежка недоступна.")
+        except (errors.UsernameNotOccupiedError, errors.UsernameInvalidError, ValueError):
+            return _error(404, "not_found", "Канал не найден. Проверьте @username.")
+        except Exception:  # noqa: BLE001
+            logger.exception("Слежка: не удалось получить %r", payload.url)
+            return _error(404, "not_found", "Не удалось найти канал. Проверьте @username.")
+
+        is_premium = bool(subscriptions.snapshot(auth.user_id).get("is_premium"))
+        ok, message = tracker.add(
+            auth.user_id,
+            is_premium,
+            channel_id=target_info["channel_id"],
+            access_hash=target_info["access_hash"],
+            post_id=target_info["post_id"],
+            title=target_info["title"],
+            username=target_info["username"],
+        )
+        if not ok:
+            return JSONResponse(
+                {"ok": False, "message": message, "active": tracker.active_count(auth.user_id)},
+                status_code=409,
+            )
+        return {"ok": True, "message": message, "active": tracker.active_count(auth.user_id)}
+
+    @app.get("/api/watch/status")
+    async def watch_status(request: Request):
+        auth, error = _auth_or_error(request, None)
+        if error is not None:
+            return error
+        assert auth is not None
+        watches = tracker.snapshot(auth.user_id) if tracker is not None else []
+        active = tracker.active_count(auth.user_id) if tracker is not None else 0
+        return {"ok": True, "watches": watches, "active": active}
 
     # -- webhook бота ------------------------------------------------------
 

@@ -184,6 +184,15 @@ class Settings:
         ).hexdigest()
 
     @property
+    def report_secret(self) -> str:
+        """Секрет гостевых отчётов (HMAC-подпись stateless-ссылки)."""
+        if not self.bot_token:
+            return ""
+        return hmac.new(
+            self.bot_token.encode(), b"chjs-report-v1", hashlib.sha256
+        ).hexdigest()
+
+    @property
     def webhook_url(self) -> str | None:
         if not self.render_external_url.startswith("https://"):
             return None

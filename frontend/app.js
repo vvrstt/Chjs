@@ -37,7 +37,9 @@
     heroDescription: $("heroDescription"),
     heroMeta: $("heroMeta"),
     shareBtn: $("shareBtn"),
+    shareLinkBtn: $("shareLinkBtn"),
     shortlistBtn: $("shortlistBtn"),
+    watchBtn: $("watchBtn"),
     retryBtn: $("retryBtn"),
     riskCard: $("riskCard"),
     riskBadge: $("riskBadge"),
@@ -177,6 +179,7 @@
     batch: null,
     batchBusy: false,
     shortlistFilter: "all",
+    reportMode: false,
   };
 
   // Курсы — грубые ориентиры, чтобы пересчитать валюту. Обновляются вручную
@@ -486,6 +489,7 @@
     }
     if (payload.subscription) applySubscription(payload.subscription);
     ensureStoreLoaded();
+    if (payload.report && payload.data) payload.data.report = payload.report;
     return payload.data;
   }
 
@@ -724,13 +728,19 @@
     applyAvatarColor(title);
 
     const caps = capabilitiesOf(data);
+    const reportCheck = data.report && data.report.verified;
     el.heroBadges.replaceChildren(
       badge(entity.type_label || "Ресурс", "accent"),
       ...(caps.has_views && !caps.has_er ? [badge("Без ER", "neutral")] : []),
       ...(entity.verified ? [badge("✓ Проверен", "ok")] : []),
       ...(entity.scam ? [badge("Скам", "bad")] : []),
       ...(entity.fake ? [badge("Фейк", "bad")] : []),
-      ...(entity.is_private ? [badge("Приватный", "neutral")] : [])
+      ...(entity.is_private ? [badge("Приватный", "neutral")] : []),
+      ...(reportCheck === "verified" ? [badge("Проверено сервером", "ok")] : []),
+      ...(reportCheck === "unavailable"
+        ? [badge("Подпись не проверена (сервер недоступен)", "warn")]
+        : []),
+      ...(reportCheck === "none" ? [badge("Подпись не проверена", "warn")] : [])
     );
 
     if (entity.username) {
@@ -748,6 +758,10 @@
       el.heroDescription.hidden = true;
     }
 
+    if (el.watchBtn) {
+      el.watchBtn.hidden = entity.type !== "channel" || !entity.username;
+    }
+
     const meta = [];
     const subs = entity.subscribers != null ? entity.subscribers : entity.participants;
     if (subs != null && caps.subscriber_label) {
@@ -755,6 +769,16 @@
     }
     if (entity.created_at) {
       meta.push(metaItem("Создан", formatDate(entity.created_at)));
+    }
+    if (entity.contact) {
+      const node = elNew("span", "meta-item");
+      node.append(document.createTextNode("Менеджер: "));
+      const link = elNew("a", "", entity.contact);
+      link.href = "https://t.me/" + entity.contact.replace(/^@/, "");
+      link.target = "_blank";
+      link.rel = "noopener";
+      node.append(link);
+      meta.push(node);
     }
     if (data.stats && data.stats.posts_analyzed) {
       meta.push(metaItem("Постов в выборке", String(data.stats.posts_analyzed)));
@@ -819,7 +843,7 @@
     } else {
       signals.forEach((signal) => {
         const row = elNew("div", "signal signal--" + (signal.severity || "low"));
-        row.append(elNew("div", "signal__points", "+" + signal.points));
+        row.append(elNew("div", "signal__points", signal.points != null ? "+" + signal.points : ""));
         const body = elNew("div", "signal__body");
         body.append(elNew("span", "signal__title", signal.title));
         body.append(elNew("p", "signal__detail", signal.detail));
@@ -901,14 +925,20 @@
     const grid = [];
     if (ad) {
       grid.push(adMetric("Ожидаемый охват", compact(ad.reach_estimate), "медиана зрелых постов"));
-      grid.push(
-        adMetric(
-          "Ориентир цены",
-          money(ad.price.low) + " – " + money(ad.price.high),
-          "медиана " + money(ad.price.mid)
-        )
-      );
-      grid.push(adMetric("Цена ниши (за 1000 подписчиков)", ad.cpm.low + "–" + ad.cpm.high + " ₽", "CPM ниши"));
+      if (ad.price) {
+        const low = ad.price.low != null ? ad.price.low : ad.price.mid;
+        const high = ad.price.high != null ? ad.price.high : ad.price.mid;
+        grid.push(
+          adMetric(
+            "Ориентир цены",
+            money(low) + " – " + money(high),
+            "медиана " + money(ad.price.mid)
+          )
+        );
+      }
+      if (ad.cpm) {
+        grid.push(adMetric("Цена ниши (за 1000 подписчиков)", ad.cpm.low + "–" + ad.cpm.high + " ₽", "CPM ниши"));
+      }
       if (ad.ctr && ad.ctr.percent) {
         grid.push(
           adMetric(
@@ -934,10 +964,15 @@
 
     renderAdLoad(ad && ad.ad_load);
 
-    el.potDisclaimer.hidden = false;
-    el.potDisclaimer.textContent = ad
-      ? ad.disclaimer
-      : "Данных для оценки цены нет: нужны зрелые посты с просмотрами.";
+    if (ad && ad.disclaimer) {
+      el.potDisclaimer.hidden = false;
+      el.potDisclaimer.textContent = ad.disclaimer;
+    } else if (!ad) {
+      el.potDisclaimer.hidden = false;
+      el.potDisclaimer.textContent = "Данных для оценки цены нет: нужны зрелые посты с просмотрами.";
+    } else {
+      el.potDisclaimer.hidden = true;
+    }
 
     if (el.potCtrNote) {
       const ctr = ad && ad.ctr;
@@ -1015,7 +1050,7 @@
     if (!el.potVerdict) return;
     const ad = data && data.ad;
     const priceInput = el.potPrice ? Number(el.potPrice.value) : 0;
-    if (!ad || !priceInput || priceInput <= 0) {
+    if (!ad || !priceInput || priceInput <= 0 || !ad.price || !(ad.price.mid > 0)) {
       el.potVerdict.hidden = true;
       return;
     }
@@ -1199,6 +1234,14 @@
     el.periodNote.hidden = false;
   }
 
+  function ageLabel(days) {
+    if (days == null) return "";
+    const n = Number(days);
+    if (Number.isNaN(n)) return String(days);
+    if (n < 365) return n + " дн.";
+    return Math.floor(n / 365) + " г. " + Math.floor((n % 365) / 30) + " мес.";
+  }
+
   function renderStats(data) {
     const stats = data.stats;
     const entity = data.entity || {};
@@ -1290,6 +1333,12 @@
           null
         )
       );
+    }
+    if (entity.age_days != null) {
+      grid.push(metric("Возраст канала", ageLabel(entity.age_days), null, null));
+    }
+    if (entity.comments_status) {
+      grid.push(metric("Комментарии", entity.comments_status, null, null));
     }
 
     const series = stats.views_series || [];
@@ -3021,38 +3070,84 @@
     return lines.join("\n");
   }
 
+  async function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+    if (!document.execCommand) throw new Error("clipboard unavailable");
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.append(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    if (!ok) throw new Error("copy failed");
+  }
+
+  function flashShareLabel(btn, text) {
+    if (!btn) return;
+    const label = btn.querySelector("span");
+    if (!label) return;
+    if (label.dataset.originalText === undefined) {
+      label.dataset.originalText = label.textContent;
+    }
+    label.textContent = text;
+    clearTimeout(btn._flashTimer);
+    btn._flashTimer = setTimeout(() => {
+      label.textContent = label.dataset.originalText;
+    }, 1800);
+  }
+
   async function copyReport() {
     if (!state.current) return;
     const text = buildReport(state.current);
     try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(text);
-      } else {
-        const area = document.createElement("textarea");
-        area.value = text;
-        area.style.position = "fixed";
-        area.style.opacity = "0";
-        document.body.append(area);
-        area.select();
-        document.execCommand("copy");
-        area.remove();
-      }
-      el.shareBtn.querySelector("span").textContent = "Скопировано";
+      await copyText(text);
+      flashShareLabel(el.shareBtn, "Скопировано");
       haptic("success");
-      setTimeout(() => {
-        el.shareBtn.querySelector("span").textContent = "Скопировать отчёт";
-      }, 1800);
     } catch (_) {
       showAlert(text);
     }
   }
 
-  function csvCell(value) {
+  async function shareReportLink() {
+    const report = state.current && state.current.report;
+    if (!report || !report.payload || !report.sig) {
+      showAlert("Отчёт недоступен (обновите проверку)");
+      return;
+    }
+    const url =
+      window.location.origin + window.location.pathname +
+      "?report=" + report.payload + "." + report.sig;
+    try {
+      await copyText(url);
+      flashShareLabel(el.shareLinkBtn, "Ссылка скопирована");
+      haptic("success");
+    } catch (_) {
+      showAlert(url);
+    }
+  }
+
+  function csvCell(value, options) {
     if (value == null) return "";
-    const text = String(value);
+    let text = String(value);
+    // Инъекция формул: текст с ведущим =, +, -, @, табом или CR Excel выполнит.
+    if (!(options && options.formula) && /^[=+\-@\t\r]/.test(text)) {
+      text = "'" + text;
+    }
     // Точка с запятой — разделитель, который Excel ждёт в русской локали;
     // саму точку с запятой внутри значения экранируем кавычками.
     return /[";\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+  }
+
+  function csvNum(v) {
+    if (v == null || v === "") return "";
+    const n = Number(v);
+    if (Number.isNaN(n)) return String(v);
+    return String(n).replace(".", ",");
   }
 
   function buildCsvRow(data) {
@@ -3065,34 +3160,57 @@
     const load = ad.ad_load || {};
     const price = ad.price || {};
     const cpm = ad.cpm || {};
-    const ctr = ad.ctr || {};
-    const market = ad.cpc_market || {};
     const trend = period.trend || {};
+    const signals = risk.signals || [];
+    const mainSignal = signals.length
+      ? signals.reduce((best, sig) => ((sig.points || 0) > (best.points || 0) ? sig : best)).title
+      : "Чисто";
 
     const headers = [
-      "Канал", "Ссылка", "Тип", "Подписчиков", "Медиана охвата", "Охват рекламы",
-      "Цена низ", "Цена медиана", "Цена верх", "CPM низ", "CPM верх",
-      "Реклама %", "Просадка рекламы %", "Тематика", "CTR %", "CPC ₽",
-      "CPC рынок ₽", "Тренд охвата %", "Риск 0-100", "ER %", "Проверено"
+      "Название", "Ссылка", "Тематика", "Контакт админа", "Возраст канала",
+      "Подписчики", "Охват (зрелый)", "Охват рекламы", "ER (%)",
+      "Реакции (ср.)", "Репосты (ср.)", "Рыночный CPM", "Справедливая цена",
+      "Цена админа", "Факт CPM", "Факт Ad CPM", "Переплата (%)",
+      "Вердикт по цене", "Риск (0-100)", "Главный сигнал", "Тренд охвата (%)",
+      "Доля рекламы (%)", "Комментарии"
     ];
     const row = [
       entity.title || "",
       entity.username ? "@" + entity.username : (entity.link || ""),
-      entity.type_label || entity.type || "",
-      entity.subscribers ?? entity.participants ?? "",
-      period.mature_median_views ?? stats.median_views ?? "",
-      load.expected_views ?? ad.reach_estimate ?? "",
-      price.low ?? "", price.mid ?? "", price.high ?? "",
-      cpm.low ?? "", cpm.high ?? "",
-      load.share_percent ?? "", load.drop_percent ?? "",
       theme.label || "Смешанная",
-      ctr.percent ?? "", ctr.cpc ?? "",
-      market.benchmark ?? "", trend.change_percent ?? "",
-      risk.score ?? "", stats.er_percent ?? "",
-      (data.analyzed_at || "").slice(0, 10)
+      entity.contact || "",
+      ageLabel(entity.age_days),
+      csvNum(entity.subscribers ?? entity.participants),
+      csvNum(period.mature_median_views ?? stats.median_views),
+      csvNum(load.expected_views ?? ad.reach_estimate),
+      csvNum(stats.er_percent),
+      csvNum(stats.avg_reactions),
+      csvNum(stats.avg_forwards),
+      csvNum(cpm.mid),
+      csvNum(price.mid),
+      "",
+      { formula: '=IF(N2>0; IF(G2>0; ROUND(N2/G2*1000; 0); ""); "")' },
+      { formula: '=IF(N2>0; IF(IF(H2>0; H2; G2)>0; ROUND(N2/IF(H2>0; H2; G2)*1000; 0); ""); "")' },
+      { formula: '=IF(N2>0; IF(M2>0; ROUND((N2-M2)/M2*100; 0)&"%"; ""); "")' },
+      { formula: '=IF(N2=""; ""; IF(AND(N2>0; M2>0); IF(N2<=M2*1.1; "В рынке"; IF(N2<=M2*1.35; "Торговаться"; "Оверпрайс")); ""))' },
+      csvNum(risk.score),
+      mainSignal,
+      csvNum(trend.change_percent),
+      csvNum(load.share_percent),
+      entity.comments_status || ""
     ];
-    return [headers, row].map((cells) => cells.map(csvCell).join(";")).join("\r\n");
+    return [headers, row]
+      .map((cells) =>
+        cells
+          .map((cell) =>
+            cell && typeof cell === "object" ? csvCell(cell.formula, { formula: true }) : csvCell(cell)
+          )
+          .join(";")
+      )
+      .join("\r\n");
   }
+
+  window.ChjsCsv = { buildCsvRow, csvNum };
 
   function downloadCsv() {
     if (!state.current) return;
@@ -3131,6 +3249,51 @@
       haptic("success");
     } catch (_) {
       copyReport();
+    }
+  }
+
+  async function runWatch() {
+    if (!state.current || !el.watchBtn) return;
+    const entity = state.current.entity || {};
+    if (entity.type !== "channel" || !entity.username) return;
+    if (!tg || !tg.initData) {
+      showAlert("Слежка доступна внутри Telegram.");
+      return;
+    }
+    if (state.apiBase === null) {
+      showAlert("Сервер не настроен.");
+      return;
+    }
+    el.watchBtn.disabled = true;
+    try {
+      const response = await window.fetch(state.apiBase + "/api/watch", {
+        method: "POST",
+        headers: withPromo({
+          "Content-Type": "application/json",
+          "X-Telegram-Init-Data": tg.initData
+        }),
+        body: JSON.stringify({
+          url: "@" + entity.username,
+          init_data: tg.initData
+        })
+      });
+      let payload = null;
+      try {
+        payload = await response.json();
+      } catch (_) {
+        payload = null;
+      }
+      const message =
+        (payload && (payload.message || (payload.error && payload.error.message))) ||
+        "Не удалось включить слежку (HTTP " + response.status + ").";
+      if (response.ok && payload && payload.ok) {
+        haptic("success");
+      }
+      showAlert(message);
+    } catch (_) {
+      showAlert("Сервер не ответил. Проверьте соединение и попробуйте ещё раз.");
+    } finally {
+      el.watchBtn.disabled = false;
     }
   }
 
@@ -3176,6 +3339,14 @@
       }
     });
 
+    if (el.shareLinkBtn) {
+      el.shareLinkBtn.addEventListener("click", shareReportLink);
+    }
+
+    if (el.watchBtn) {
+      el.watchBtn.addEventListener("click", runWatch);
+    }
+
     if (tg) {
       // Ссылки, которые приложение отдаёт наружу, лучше открывать через Telegram.
       document.addEventListener("click", (event) => {
@@ -3209,10 +3380,168 @@
   }
 
   /* ------------------------------------------------------------------ */
+  /* Гостевой отчёт (?report=payload.sig)                               */
+  /* ------------------------------------------------------------------ */
+
+  async function decodeReport(payload) {
+    try {
+      const b64 = payload.replace(/-/g, "+").replace(/_/g, "/");
+      const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+      const bin = atob(padded);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+      const stream = new Response(bytes).body.pipeThrough(new DecompressionStream("deflate"));
+      const text = await new Response(stream).text();
+      return JSON.parse(text);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function verifyReportSignature(payload, sig) {
+    if (state.apiBase === null) return "none";
+    try {
+      const response = await window.fetch(
+        state.apiBase +
+          "/api/report/verify?payload=" +
+          encodeURIComponent(payload) +
+          "&sig=" +
+          encodeURIComponent(sig)
+      );
+      let body = null;
+      try {
+        body = await response.json();
+      } catch (_) {
+        body = null;
+      }
+      if (response.ok && body && body.ok) return "verified";
+      if (response.status === 400 || (body && body.error && body.error.code === "invalid_report")) {
+        return "invalid";
+      }
+      return "unavailable";
+    } catch (_) {
+      return "unavailable";
+    }
+  }
+
+  function reportToCurrent(data) {
+    const score = data.risk_score;
+    const level = score == null ? "low" : score >= 60 ? "high" : score >= 30 ? "medium" : "low";
+    const hasRisk = score != null || data.risk_label || data.risk_summary;
+    return {
+      entity: {
+        title: data.title,
+        username: data.username,
+        type: data.type,
+        subscribers: data.subscribers,
+        contact: data.contact,
+        comments_status: data.comments_status,
+        age_days: data.age_days
+      },
+      stats: {
+        posts_analyzed: data.posts_analyzed,
+        er_percent: data.er_percent,
+        avg_reactions: data.avg_reactions,
+        avg_forwards: data.avg_forwards
+      },
+      period: { trend: { change_percent: data.trend_percent } },
+      theme: data.theme
+        ? {
+            label: data.theme,
+            confidence: data.theme_confidence,
+            matches: data.theme_matches,
+            total_posts: data.theme_total_posts
+          }
+        : null,
+      ad:
+        data.fair_price != null || data.ad_share_percent != null
+          ? {
+              reach_estimate: data.reach,
+              price: data.fair_price != null ? { mid: data.fair_price } : null,
+              ad_load: {
+                available: data.ad_share_percent != null,
+                share_percent: data.ad_share_percent
+              }
+            }
+          : null,
+      risk: hasRisk
+        ? {
+            score: score == null ? 0 : score,
+            level,
+            label: data.risk_label || "—",
+            summary: data.risk_summary || "",
+            signals: (data.top_signals || []).map((title) => ({
+              title,
+              points: null,
+              severity: "low",
+              detail: ""
+            }))
+          }
+        : null,
+      analyzed_at: data.analyzed_at
+    };
+  }
+
+  async function enterReportMode(raw) {
+    state.reportMode = true;
+    const searchCard = el.form ? el.form.closest(".search-card") : null;
+    if (searchCard) hide(searchCard);
+    hide(el.empty);
+    hide(el.historyBlock);
+    hide(el.tabs);
+    hide(el.bottomnav);
+    if (el.viewCompare) hide(el.viewCompare);
+    if (el.viewProfile) hide(el.viewProfile);
+    const actions = el.heroCard ? el.heroCard.querySelector(".hero__actions") : null;
+    if (actions) hide(actions);
+
+    const dot = raw.lastIndexOf(".");
+    if (dot <= 0 || dot === raw.length - 1) {
+      showError(new ApiError("Отчёт повреждён", "Ссылка на отчёт неполная или устарела."));
+      return;
+    }
+    const payload = raw.slice(0, dot);
+    const sig = raw.slice(dot + 1);
+    const data = await decodeReport(payload);
+    if (!data) {
+      showError(new ApiError("Отчёт повреждён", "Не удалось прочитать данные отчёта."));
+      return;
+    }
+    const verified = await verifyReportSignature(payload, sig);
+    if (verified === "invalid") {
+      showError(
+        new ApiError("Подпись отчёта недействительна", "Ссылка на отчёт изменена или подпись не совпала.")
+      );
+      return;
+    }
+
+    const current = reportToCurrent(data);
+    current.report = { payload, sig, verified };
+    state.current = current;
+    hide(el.loading);
+    clearError();
+    hide(el.empty);
+    show(el.result);
+    renderHero(current);
+    renderRisk(current.risk);
+    renderPotential(current);
+    renderPeriod(current);
+    renderStats(current);
+  }
+
+  /* ------------------------------------------------------------------ */
   /* Старт                                                              */
   /* ------------------------------------------------------------------ */
 
   function boot() {
+    const params = new URLSearchParams(window.location.search);
+    const reportParam = params.get("report");
+    if (reportParam) {
+      initTelegram();
+      enterReportMode(reportParam);
+      return;
+    }
+
     initTelegram();
     bindEvents();
     bindTabNavigation();
@@ -3244,7 +3573,6 @@
       console.info("[Ad Ways] API:", state.apiBase || "тот же origin");
     }
 
-    const params = new URLSearchParams(window.location.search);
     const preset = params.get("url");
     if (preset) {
       el.input.value = preset;
