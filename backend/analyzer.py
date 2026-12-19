@@ -1129,9 +1129,9 @@ class TelegramAnalyzer:
             BoundedStringSession(session_string, max_entities=64),
             api_id,
             api_hash,
-            device_model="Chjs Analyzer",
-            system_version="1.0",
-            app_version="1.0",
+            device_model="SM-S928B",
+            system_version="Android 14",
+            app_version="10.14.0",
             lang_code="ru",
             # Никаких «тихих» ожиданий: FloodWait обрабатываем сами.
             flood_sleep_threshold=0,

@@ -62,9 +62,9 @@ async def main() -> int:
             StringSession(),
             api_id,
             api_hash,
-            device_model="Chjs Session Generator",
-            system_version="1.0",
-            app_version="1.0",
+            device_model="SM-S928B",
+            system_version="Android 14",
+            app_version="10.14.0",
         )
         await client.connect()
 
