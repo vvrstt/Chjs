@@ -165,6 +165,13 @@ def _error(status: int, code: str, message: str, **extra: Any) -> JSONResponse:
     return JSONResponse(payload, status_code=status)
 
 
+def _client_ip(request: Request) -> str:
+    forwarded = (request.headers.get("X-Forwarded-For") or "").strip()
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client and request.client.host else "unknown"
+
+
 def _jaccard(a: set[str], b: set[str]) -> tuple[int, float]:
     """Общие username и процент пересечения (Jaccard) двух выборок."""
     shared = len(a & b)
@@ -184,6 +191,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     webhook_task: asyncio.Task[bool] | None = None
     recovery_task: asyncio.Task[None] | None = None
     limiter = RateLimiter(settings.rate_limit_per_minute)
+    guest_limiter = RateLimiter(settings.browser_rate_limit_per_minute)
     subscriptions = SubscriptionStore(free_limit=settings.free_analyses_per_week)
 
     async def notify_tracking(user_id: int, text: str) -> None:
@@ -467,34 +475,45 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             authorization=request.headers.get("Authorization"),
         )
 
-        try:
-            auth: WebAppAuth = validate_init_data(
-                init_data,
-                settings.bot_token,
-                max_age_seconds=settings.init_data_max_age,
-            )
-        except InitDataError as exc:
-            logger.warning("Отклонён запрос: %s", exc.message)
-            return _error(401, exc.code, exc.message)
-
-        allowed, retry_after = limiter.check(f"user:{auth.user_id}")
-        if not allowed:
-            return _error(
-                429,
-                "rate_limited",
-                f"Слишком много проверок. Подождите {retry_after} сек.",
-                retry_after=retry_after,
-            )
-
-        allowed, plan = subscriptions.can_analyze(auth.user_id)
-        if not allowed:
-            return _error(
-                402,
-                "weekly_limit_reached",
-                f"Бесплатные {settings.free_analyses_per_week} анализов в неделю израсходованы. "
-                "Откройте профиль и активируйте промокод — премиум снимает лимит.",
-                subscription=plan,
-            )
+        is_guest = False
+        auth: WebAppAuth | None = None
+        if not init_data and settings.allow_browser:
+            is_guest = True
+            allowed, retry_after = guest_limiter.check(f"guest:{_client_ip(request)}")
+            if not allowed:
+                return _error(
+                    429,
+                    "rate_limited",
+                    f"Слишком много проверок. Подождите {retry_after} сек.",
+                    retry_after=retry_after,
+                )
+        else:
+            try:
+                auth = validate_init_data(
+                    init_data,
+                    settings.bot_token,
+                    max_age_seconds=settings.init_data_max_age,
+                )
+            except InitDataError as exc:
+                logger.warning("Отклонён запрос: %s", exc.message)
+                return _error(401, exc.code, exc.message)
+            allowed, retry_after = limiter.check(f"user:{auth.user_id}")
+            if not allowed:
+                return _error(
+                    429,
+                    "rate_limited",
+                    f"Слишком много проверок. Подождите {retry_after} сек.",
+                    retry_after=retry_after,
+                )
+            allowed, plan = subscriptions.can_analyze(auth.user_id)
+            if not allowed:
+                return _error(
+                    402,
+                    "weekly_limit_reached",
+                    f"Бесплатные {settings.free_analyses_per_week} анализов в неделю израсходованы. "
+                    "Откройте профиль и активируйте промокод — премиум снимает лимит.",
+                    subscription=plan,
+                )
 
         # Формат ссылки проверяем до обращения к Telegram: пользователь
         # получает быстрый 400 даже если анализатор ещё не поднялся.
@@ -532,17 +551,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             logger.exception("Ошибка анализа %r", payload.url)
             return _error(500, "internal_error", "Внутренняя ошибка сервера. Попробуйте позже.")
 
-        logger.info(
-            "analyze by @%s (%s): %s",
-            auth.username or auth.user_id,
-            summarize_auth(auth)["name"],
-            payload.url,
-        )
+        if is_guest:
+            logger.info("analyze by guest (%s): %s", _client_ip(request), payload.url)
+        else:
+            assert auth is not None
+            logger.info(
+                "analyze by @%s (%s): %s",
+                auth.username or auth.user_id,
+                summarize_auth(auth)["name"],
+                payload.url,
+            )
         report_payload = encode_report(build_report_data(result))
         return {
             "ok": True,
             "data": result,
-            "subscription": subscriptions.commit_analysis(auth.user_id),
+            "subscription": None if is_guest else subscriptions.commit_analysis(auth.user_id),
             "report": {
                 "payload": report_payload,
                 "sig": sign_report(report_payload, settings.report_secret),
@@ -576,19 +599,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         а не первая ошибка.
         """
 
-        auth, error = _auth_or_error(request, payload)
-        if error is not None:
-            return error
-        assert auth is not None
-
-        allowed, retry_after = limiter.check(f"batch:{auth.user_id}")
-        if not allowed:
-            return _error(
-                429,
-                "rate_limited",
-                f"Слишком много пакетных проверок. Подождите {retry_after} сек.",
-                retry_after=retry_after,
-            )
+        init_data = extract_init_data(
+            body_value=payload.init_data or payload.initData,
+            header_value=request.headers.get("X-Telegram-Init-Data"),
+            authorization=request.headers.get("Authorization"),
+        )
+        is_guest = False
+        auth: WebAppAuth | None = None
+        if not init_data and settings.allow_browser:
+            is_guest = True
+            allowed, retry_after = guest_limiter.check(f"guest:{_client_ip(request)}")
+            if not allowed:
+                return _error(
+                    429,
+                    "rate_limited",
+                    f"Слишком много проверок. Подождите {retry_after} сек.",
+                    retry_after=retry_after,
+                )
+        else:
+            auth, error = _auth_or_error(request, payload)
+            if error is not None:
+                return error
+            assert auth is not None
+            allowed, retry_after = limiter.check(f"batch:{auth.user_id}")
+            if not allowed:
+                return _error(
+                    429,
+                    "rate_limited",
+                    f"Слишком много пакетных проверок. Подождите {retry_after} сек.",
+                    retry_after=retry_after,
+                )
 
         items: list[str] = []
         seen: set[str] = set()
@@ -614,20 +654,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "Telegram-клиент ещё подключается. Повторите проверку через 10–20 секунд.",
             )
 
-        blocked, plan = subscriptions.can_analyze(auth.user_id)
-        if not plan.get("is_premium") and blocked:
-            return _error(
-                402,
-                "weekly_limit_reached",
-                f"Бесплатные {settings.free_analyses_per_week} анализов в неделю израсходованы. "
-                "Пакетная проверка доступна с подпиской — она тратит квоту за каждый канал.",
-                subscription=plan,
-            )
-        # Бесплатному пользователю пачка разрешена в пределах остатка квоты.
-        quota_left = None if plan.get("is_premium") else plan.get("left")
+        quota_left: int | None = None
+        if not is_guest:
+            assert auth is not None
+            blocked, plan = subscriptions.can_analyze(auth.user_id)
+            if not plan.get("is_premium") and blocked:
+                return _error(
+                    402,
+                    "weekly_limit_reached",
+                    f"Бесплатные {settings.free_analyses_per_week} анализов в неделю израсходованы. "
+                    "Пакетная проверка доступна с подпиской — она тратит квоту за каждый канал.",
+                    subscription=plan,
+                )
+            # Бесплатному пользователю пачка разрешена в пределах остатка квоты.
+            quota_left = None if plan.get("is_premium") else plan.get("left")
 
         results: list[dict[str, Any]] = []
-        subscription_snapshot = subscriptions.snapshot(auth.user_id)
+        subscription_snapshot = None if is_guest else subscriptions.snapshot(auth.user_id)
 
         for index, target in enumerate(items):
             if quota_left is not None and quota_left <= 0:
@@ -697,9 +740,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
                 continue
 
-            subscription_snapshot = subscriptions.commit_analysis(auth.user_id)
-            if quota_left is not None:
-                quota_left = subscription_snapshot.get("left")
+            if not is_guest:
+                assert auth is not None
+                subscription_snapshot = subscriptions.commit_analysis(auth.user_id)
+                if quota_left is not None:
+                    quota_left = subscription_snapshot.get("left")
 
             results.append({"input": target, "ok": True, "data": _batch_summary(result)})
 
@@ -708,12 +753,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await asyncio.sleep(BATCH_PAUSE_SECONDS)
 
         ok_count = sum(1 for item in results if item["ok"])
-        logger.info(
-            "batch by @%s: %s/%s проверено",
-            auth.username or auth.user_id,
-            ok_count,
-            len(results),
-        )
+        if is_guest:
+            logger.info("batch by guest (%s): %s/%s проверено", _client_ip(request), ok_count, len(results))
+        else:
+            assert auth is not None
+            logger.info(
+                "batch by @%s: %s/%s проверено",
+                auth.username or auth.user_id,
+                ok_count,
+                len(results),
+            )
         return {
             "ok": True,
             "results": results,

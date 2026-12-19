@@ -85,6 +85,9 @@ class Settings:
     request_timeout: int = 45
     init_data_max_age: int = 86400
     rate_limit_per_minute: int = 20
+    # Гостевой доступ из браузера без Telegram initData.
+    allow_browser: bool = True
+    browser_rate_limit_per_minute: int = 5
     serve_frontend: bool = False
     disable_bot: bool = False
     log_level: str = "INFO"
@@ -131,6 +134,8 @@ class Settings:
             request_timeout=_env_int("TELEGRAM_REQUEST_TIMEOUT", 45),
             init_data_max_age=_env_int("INIT_DATA_MAX_AGE", 86400),
             rate_limit_per_minute=_env_int("RATE_LIMIT_PER_MINUTE", 20),
+            allow_browser=_env_bool("ALLOW_BROWSER", True),
+            browser_rate_limit_per_minute=_env_int("BROWSER_RATE_LIMIT_PER_MINUTE", 5),
             serve_frontend=_env_bool("SERVE_FRONTEND", False),
             disable_bot=_env_bool("DISABLE_BOT", False),
             free_analyses_per_week=_env_int("FREE_ANALYSES_PER_WEEK", 20),

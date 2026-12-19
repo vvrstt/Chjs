@@ -1,0 +1,65 @@
+"""Гостевой (браузерный) режим /api/analyze без initData."""
+
+from __future__ import annotations
+
+import backend.main as main
+from backend.config import Settings
+from fastapi.testclient import TestClient
+
+
+class FakeAnalyzer:
+    client = None
+
+    def __init__(self, **_kwargs):
+        pass
+
+    async def start(self):
+        pass
+
+    async def stop(self):
+        pass
+
+    async def analyze(self, _url):
+        return {}
+
+
+class FakeTracker:
+    def __init__(self, _client):
+        pass
+
+    def attach_notify(self, _fn):
+        pass
+
+    def start(self):
+        pass
+
+    async def stop(self):
+        pass
+
+
+def _client(monkeypatch, allow_browser: bool) -> TestClient:
+    monkeypatch.setattr(main, "TelegramAnalyzer", FakeAnalyzer)
+    monkeypatch.setattr(main, "Tracker", FakeTracker)
+    settings = Settings(
+        api_id=1,
+        api_hash="0" * 32,
+        telethon_session="session",
+        disable_bot=True,
+        allow_browser=allow_browser,
+    )
+    return TestClient(main.create_app(settings))
+
+
+def test_analyze_allows_guest_when_browser_mode_enabled(monkeypatch):
+    with _client(monkeypatch, allow_browser=True) as client:
+        response = client.post("/api/analyze", json={"url": "@durov"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is True
+    assert body["subscription"] is None
+
+
+def test_analyze_rejects_guest_when_browser_mode_disabled(monkeypatch):
+    with _client(monkeypatch, allow_browser=False) as client:
+        response = client.post("/api/analyze", json={"url": "@durov"})
+    assert response.status_code == 401

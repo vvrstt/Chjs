@@ -29,6 +29,7 @@
     result: $("result"),
     statusPill: $("statusPill"),
     statusPillText: $("statusPillText"),
+    themeToggle: $("themeToggle"),
     heroCard: $("heroCard"),
     heroAvatar: $("heroAvatar"),
     heroBadges: $("heroBadges"),
@@ -295,44 +296,19 @@
   }
 
   function applyTheme() {
-    if (!tg || !tg.themeParams) {
-      const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-      document.documentElement.dataset.theme = prefersDark ? "dark" : "light";
-      return;
-    }
-    const p = tg.themeParams;
-    const isDark = (p.bg_color || "#ffffff").toLowerCase() !== "#ffffff" ? isDarkColor(p.bg_color) : false;
-    document.documentElement.dataset.theme = isDark ? "dark" : "light";
-
-    const map = {
-      "--tg-bg": p.bg_color,
-      "--tg-secondary-bg": p.secondary_bg_color,
-      "--tg-text": p.text_color,
-      "--tg-hint": p.hint_color,
-      "--tg-link": p.link_color,
-      "--tg-button": p.button_color,
-      "--tg-button-text": p.button_text_color,
-      "--tg-accent": p.link_color || p.button_color,
-      "--tg-destructive": p.destructive_text_color,
-      "--tg-section-bg": p.section_bg_color,
-      "--tg-header-bg": p.header_bg_color,
-      "--tg-section-separator": p.section_separator_color
-    };
-    Object.keys(map).forEach((name) => {
-      if (map[name]) {
-        document.documentElement.style.setProperty(name, map[name]);
+    const pref = localStorage.getItem("chjs_theme") || "auto";
+    let mode = pref;
+    if (mode === "auto") {
+      if (tg && tg.themeParams && tg.themeParams.bg_color) {
+        const p = tg.themeParams;
+        const isDark = !!p.bg_color && parseInt(p.bg_color.slice(1), 16) < 0x808080;
+        mode = isDark ? "dark" : "light";
+      } else {
+        mode = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
       }
-    });
-  }
-
-  function isDarkColor(hex) {
-    if (!hex) return false;
-    const clean = String(hex).replace("#", "");
-    if (clean.length !== 6) return false;
-    const r = parseInt(clean.slice(0, 2), 16);
-    const g = parseInt(clean.slice(2, 4), 16);
-    const b = parseInt(clean.slice(4, 6), 16);
-    return (r * 299 + g * 587 + b * 114) / 1000 < 128;
+    }
+    document.documentElement.dataset.theme = mode;
+    if (el.themeToggle) el.themeToggle.textContent = mode === "dark" ? "🌙" : "☀️";
   }
 
   function setStatus(text, online) {
@@ -3326,6 +3302,20 @@
     });
 
     el.errorClose.addEventListener("click", clearError);
+
+    if (el.themeToggle) {
+      el.themeToggle.addEventListener("click", () => {
+        const order = ["auto", "light", "dark"];
+        const current = localStorage.getItem("chjs_theme") || "auto";
+        const next = order[(order.indexOf(current) + 1) % order.length] || "light";
+        try {
+          localStorage.setItem("chjs_theme", next);
+        } catch (_) {
+          /* приватный режим */
+        }
+        applyTheme();
+      });
+    }
 
     el.retryBtn.addEventListener("click", () => {
       if (state.lastQuery) runAnalysis(state.lastQuery);

@@ -30,5 +30,7 @@ services:
         value: "300"
       - key: CACHE_TTL_SECONDS
         value: "900"
+      - key: ALLOW_BROWSER
+        value: "true"
       - key: LOG_LEVEL
         value: INFO
