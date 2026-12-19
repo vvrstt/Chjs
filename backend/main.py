@@ -282,32 +282,40 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not settings.analyzer_ready:
             return analyzers
         last_error: Exception | None = None
-        for sess in settings.telethon_sessions:
-            candidate = TelegramAnalyzer(
-                api_id=settings.api_id,
-                api_hash=settings.api_hash,
-                session_string=sess,
-                posts_limit=settings.posts_limit,
-                window_days=settings.window_days,
-                participants_limit=settings.participants_limit,
-                cache_ttl=settings.cache_ttl,
-                cache_size=settings.cache_size,
-                request_timeout=settings.request_timeout,
-                concurrency=settings.analysis_concurrency,
-            )
+        for idx, sess in enumerate(settings.telethon_sessions, 1):
+            candidate: TelegramAnalyzer | None = None
             try:
+                candidate = TelegramAnalyzer(
+                    api_id=settings.api_id,
+                    api_hash=settings.api_hash,
+                    session_string=sess,
+                    posts_limit=settings.posts_limit,
+                    window_days=settings.window_days,
+                    participants_limit=settings.participants_limit,
+                    cache_ttl=settings.cache_ttl,
+                    cache_size=settings.cache_size,
+                    request_timeout=settings.request_timeout,
+                    concurrency=settings.analysis_concurrency,
+                )
                 await candidate.start()
             except AnalyzerError as exc:
                 last_error = exc
                 logger.error("Telethon-аккаунт не запущен: %s", exc.message)
-                await candidate.stop()
-                continue
             except Exception as exc:  # noqa: BLE001
-                last_error = exc
-                logger.exception("Неожиданная ошибка запуска Telethon-аккаунта")
-                await candidate.stop()
+                if candidate is None:
+                    # Ошибка разбора/валидации сессии — не сервер недоступен, не рейзим.
+                    logger.warning("Сессия #%s повреждена или невалидна: %s", idx, exc)
+                else:
+                    last_error = exc
+                    logger.exception("Неожиданная ошибка запуска Telethon-аккаунта")
+            else:
+                analyzers.append(candidate)
                 continue
-            analyzers.append(candidate)
+            if candidate is not None:
+                try:
+                    await candidate.stop()
+                except Exception:  # noqa: BLE001
+                    logger.warning("Не удалось остановить сессию #%s", idx)
         if not analyzers:
             health_state["telegram"] = "error"
             if reraise and last_error is not None:
