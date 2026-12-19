@@ -72,7 +72,7 @@ class Settings:
     bot_token: str = ""
     api_id: int = 0
     api_hash: str = ""
-    telethon_session: str = ""
+    telethon_sessions: list[str] = field(default_factory=list)
     webapp_url: str = ""
     render_external_url: str = ""
     webhook_secret: str = ""
@@ -107,7 +107,11 @@ class Settings:
         bot_token = _env("BOT_TOKEN")
         api_id = _env_int("API_ID", 0)
         api_hash = _env("API_HASH")
-        session = _env("TELETHON_SESSION")
+        sessions = [s.strip() for s in _env("TELETHON_SESSIONS").split(",") if s.strip()]
+        if not sessions:
+            single = _env("TELETHON_SESSION")
+            if single:
+                sessions = [single]
         webapp_url = _env("WEBAPP_URL").rstrip("/")
         render_url = _env("RENDER_EXTERNAL_URL").rstrip("/")
 
@@ -121,7 +125,7 @@ class Settings:
             bot_token=bot_token,
             api_id=api_id,
             api_hash=api_hash,
-            telethon_session=session,
+            telethon_sessions=sessions,
             webapp_url=webapp_url,
             render_external_url=render_url,
             webhook_secret=_env("WEBHOOK_SECRET") or _derive_webhook_secret(bot_token),
@@ -154,7 +158,7 @@ class Settings:
 
     @property
     def analyzer_ready(self) -> bool:
-        return bool(self.api_id and self.api_hash and self.telethon_session)
+        return bool(self.api_id and self.api_hash and self.telethon_sessions)
 
     @property
     def webapp_ready(self) -> bool:
@@ -211,9 +215,9 @@ class Settings:
             items.append("BOT_TOKEN не похож на токен Telegram (ожидается 123456:AA...).")
         if not self.api_id or not self.api_hash:
             items.append("API_ID/API_HASH не заданы — анализ Telegram недоступен.")
-        if not self.telethon_session:
+        if not self.telethon_sessions:
             items.append(
-                "TELETHON_SESSION не задана — запустите generate_session.py и добавьте строку в Render."
+                "TELETHON_SESSIONS не заданы (список сессий через запятую) — запустите generate_session.py и добавьте строки в Render."
             )
         if not self.webapp_ready:
             items.append(

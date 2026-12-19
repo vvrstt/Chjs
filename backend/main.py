@@ -184,7 +184,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     configure_logging(settings.log_level)
     settings.log_problems()
 
-    analyzer: TelegramAnalyzer | None = None
+    analyzers: list[TelegramAnalyzer] = []
+    rr_index = 0
     tracker: Tracker | None = None
     bot = None
     dispatcher = None
@@ -204,8 +205,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     def ensure_tracker() -> Tracker | None:
         nonlocal tracker
-        if tracker is None and analyzer is not None:
-            tracker = Tracker(analyzer.client)
+        if tracker is None and analyzers:
+            tracker = Tracker(analyzers[0].client)
             if bot is not None:
                 tracker.attach_notify(notify_tracking)
             tracker.start()
@@ -273,67 +274,81 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             logger.info("Восстановлено оплат из реестра звёзд: %s", restored)
     health_state: dict[str, Any] = {"telegram": "not_configured", "bot": "not_configured"}
 
-    async def ensure_analyzer(reraise: bool) -> TelegramAnalyzer | None:
-        """Идемпотентный запуск Telethon-клиента (создание + connect + auth)."""
+    async def ensure_analyzers(reraise: bool) -> list[TelegramAnalyzer]:
+        """Идемпотентный запуск пула Telethon-клиентов (по сессии на аккаунт)."""
 
-        nonlocal analyzer
-        if analyzer is not None:
-            return analyzer
+        if analyzers:
+            return analyzers
         if not settings.analyzer_ready:
-            return None
-        candidate = TelegramAnalyzer(
-            api_id=settings.api_id,
-            api_hash=settings.api_hash,
-            session_string=settings.telethon_session,
-            posts_limit=settings.posts_limit,
-            window_days=settings.window_days,
-            participants_limit=settings.participants_limit,
-            cache_ttl=settings.cache_ttl,
-            cache_size=settings.cache_size,
-            request_timeout=settings.request_timeout,
-            concurrency=settings.analysis_concurrency,
-        )
-        try:
-            await candidate.start()
-        except AnalyzerError as exc:
+            return analyzers
+        last_error: Exception | None = None
+        for sess in settings.telethon_sessions:
+            candidate = TelegramAnalyzer(
+                api_id=settings.api_id,
+                api_hash=settings.api_hash,
+                session_string=sess,
+                posts_limit=settings.posts_limit,
+                window_days=settings.window_days,
+                participants_limit=settings.participants_limit,
+                cache_ttl=settings.cache_ttl,
+                cache_size=settings.cache_size,
+                request_timeout=settings.request_timeout,
+                concurrency=settings.analysis_concurrency,
+            )
+            try:
+                await candidate.start()
+            except AnalyzerError as exc:
+                last_error = exc
+                logger.error("Telethon-аккаунт не запущен: %s", exc.message)
+                await candidate.stop()
+                continue
+            except Exception as exc:  # noqa: BLE001
+                last_error = exc
+                logger.exception("Неожиданная ошибка запуска Telethon-аккаунта")
+                await candidate.stop()
+                continue
+            analyzers.append(candidate)
+        if not analyzers:
             health_state["telegram"] = "error"
-            logger.error("Telethon не запущен: %s", exc.message)
-            await candidate.stop()
-            if reraise:
-                raise
-            return None
-        except Exception:  # noqa: BLE001
-            health_state["telegram"] = "error"
-            logger.exception("Неожиданная ошибка запуска Telethon")
-            await candidate.stop()
-            if reraise:
-                raise
-            return None
-        analyzer = candidate
+            if reraise and last_error is not None:
+                raise last_error
+            return analyzers
         health_state["telegram"] = "ok"
         ensure_tracker()
-        return analyzer
+        return analyzers
+
+    def pick_analyzer() -> TelegramAnalyzer | None:
+        """Round-robin по аккаунтам с пропуском тех, что в кулдауне после FloodWait."""
+        nonlocal rr_index
+        if not analyzers:
+            return None
+        for _ in range(len(analyzers)):
+            a = analyzers[rr_index % len(analyzers)]
+            rr_index += 1
+            if not a.in_cooldown():
+                return a
+        return analyzers[0]  # все в кулдауне — вернём первый (сам отдаст 429)
 
     async def recover_telegram() -> None:
         """Повторные попытки поднять клиент, если старт пришёлся на сбой сети."""
 
         for attempt in range(1, 11):
             await asyncio.sleep(min(60, 10 * attempt))
-            if await ensure_analyzer(reraise=False) is not None:
+            if await ensure_analyzers(reraise=False):
                 logger.info("Telethon поднят повторной попыткой (%s)", attempt)
                 return
-        logger.error("Telethon так и не поднялся — проверьте TELETHON_SESSION и доступ к api.telegram.org")
+        logger.error("Telethon так и не поднялся — проверьте TELETHON_SESSIONS и доступ к api.telegram.org")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        nonlocal analyzer, bot, dispatcher, webhook_task, recovery_task
+        nonlocal bot, dispatcher, webhook_task, recovery_task
 
         if settings.analyzer_ready:
-            await ensure_analyzer(reraise=False)
-            if analyzer is None and health_state["telegram"] != "ok":
+            await ensure_analyzers(reraise=False)
+            if not analyzers and health_state["telegram"] != "ok":
                 recovery_task = asyncio.create_task(recover_telegram(), name="chjs-telegram-recovery")
         else:
-            logger.warning("Telethon пропущен: не заданы API_ID/API_HASH/TELETHON_SESSION")
+            logger.warning("Telethon пропущен: не заданы API_ID/API_HASH/TELETHON_SESSIONS")
 
         if settings.bot_ready:
             try:
@@ -366,7 +381,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         else:
             logger.warning("Бот пропущен: BOT_TOKEN пуст или некорректен")
 
-        app.state.analyzer = analyzer
+        app.state.analyzers = analyzers
         app.state.bot = bot
         app.state.dispatcher = dispatcher
         app.state.settings = settings
@@ -401,8 +416,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     logger.debug("Ошибка закрытия сессии бота", exc_info=True)
             if tracker is not None:
                 await tracker.stop()
-            if analyzer is not None:
-                await analyzer.stop()
+            for a in analyzers:
+                await a.stop()
 
     app = FastAPI(
         title="Ad Ways — аналитика Telegram-каналов",
@@ -432,7 +447,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "uptime_seconds": uptime,
             "telegram": health_state["telegram"],
             "bot": health_state["bot"],
-            "cache": analyzer.cache_info() if analyzer else None,
+            "cache": {
+                "analyzers": len(analyzers),
+                "active": sum(1 for a in analyzers if not a.in_cooldown()),
+                "cache": analyzers[0].cache_info() if analyzers else None,
+            },
         }
 
     @app.get("/")
@@ -526,12 +545,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return _error(
                 503,
                 "analyzer_unavailable",
-                "Telegram-клиент не настроен на сервере: задайте API_ID, API_HASH и TELETHON_SESSION.",
+                "Telegram-клиент не настроен на сервере: задайте API_ID, API_HASH и TELETHON_SESSIONS.",
             )
-        if analyzer is None:
+        if not analyzers:
             # Возможно, контейнер стартовал раньше сети — пробуем догнать на месте.
-            await ensure_analyzer(reraise=False)
-        if analyzer is None:
+            await ensure_analyzers(reraise=False)
+        a = pick_analyzer()
+        if a is None:
             return _error(
                 503,
                 "analyzer_unavailable",
@@ -539,7 +559,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
 
         try:
-            result = await analyzer.analyze(payload.url)
+            result = await a.analyze(payload.url)
         except AnalyzerError as exc:
             return _error(
                 exc.http_status,
@@ -645,9 +665,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not items:
             return _error(400, "empty_batch", "Добавьте хотя бы одну ссылку на канал.")
 
-        if not settings.analyzer_ready or analyzer is None:
-            await ensure_analyzer(reraise=False)
-        if analyzer is None:
+        if not analyzers:
+            await ensure_analyzers(reraise=False)
+        if not analyzers:
             return _error(
                 503,
                 "analyzer_unavailable",
@@ -699,7 +719,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 continue
 
             try:
-                result = await analyzer.analyze(target)
+                a = pick_analyzer()
+                assert a is not None
+                result = await a.analyze(target)
             except AnalyzerError as exc:
                 results.append(
                     {
@@ -945,7 +967,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return _error(
                 503,
                 "analyzer_unavailable",
-                "Telegram-клиент не настроен на сервере: задайте API_ID, API_HASH и TELETHON_SESSION.",
+                "Telegram-клиент не настроен на сервере: задайте API_ID, API_HASH и TELETHON_SESSIONS.",
             )
         auth, error = _auth_or_error(request, payload)
         if error is not None:
@@ -968,15 +990,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             except InvalidTargetError as exc:
                 return _error(400, "invalid_target", exc.message)
 
-        if analyzer is None:
+        if not analyzers:
             return _error(
                 503,
                 "analyzer_unavailable",
                 "Telegram-клиент ещё подключается. Повторите через 10–20 секунд.",
             )
 
-        set_a = analyzer.participant_usernames(targets[0]["key"])
-        set_b = analyzer.participant_usernames(targets[1]["key"])
+        set_a: set[str] | None = None
+        set_b: set[str] | None = None
+        for a in analyzers:
+            s = a.participant_usernames(targets[0]["key"])
+            if s is not None:
+                set_a = (set(s) if set_a is None else set_a | s)
+            s = a.participant_usernames(targets[1]["key"])
+            if s is not None:
+                set_b = (set(s) if set_b is None else set_b | s)
         if set_a is None or set_b is None:
             return {
                 "ok": True,
@@ -1033,10 +1062,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 retry_after=retry_after,
             )
 
-        if analyzer is None:
-            await ensure_analyzer(reraise=False)
+        if not analyzers:
+            await ensure_analyzers(reraise=False)
         ensure_tracker()
-        if analyzer is None or tracker is None:
+        if not analyzers or tracker is None:
             return _error(
                 503,
                 "analyzer_unavailable",
@@ -1052,7 +1081,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         from telethon import errors
         try:
-            target_info = await analyzer.watch_target(target["value"])
+            a = pick_analyzer()
+            assert a is not None
+            target_info = await a.watch_target(target["value"])
         except AnalyzerError as exc:
             return _error(
                 exc.http_status,

@@ -1313,6 +1313,10 @@ class TelegramAnalyzer:
         """Сет username участников чата, собранный при последней проверке (или None)."""
         return self._participant_usernames.get(key)
 
+    def in_cooldown(self) -> bool:
+        """True, если аккаунт временно в кулдауне после FloodWait."""
+        return bool(self._cooldown_until and time.monotonic() < self._cooldown_until)
+
     def _reach_of(self, result: dict[str, Any]) -> int | None:
         ad = result.get("ad") or {}
         period = result.get("period") or {}

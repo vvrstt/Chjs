@@ -1,6 +1,7 @@
 """Тесты скоринга и статистики: чистые функции, без Telethon-сети."""
 
 import os
+import time
 from datetime import datetime, timedelta, timezone
 
 from backend.analyzer import (
@@ -33,6 +34,15 @@ def make_analyzer() -> TelegramAnalyzer:
         posts_limit=50,
         participants_limit=100,
     )
+
+
+def test_analyzer_cooldown_flags():
+    analyzer = make_analyzer()
+    assert analyzer.in_cooldown() is False
+    analyzer._cooldown_until = time.monotonic() + 60
+    assert analyzer.in_cooldown() is True
+    analyzer._cooldown_until = time.monotonic() - 1
+    assert analyzer.in_cooldown() is False
 
 
 def posts_from_views(views, *, reactions=0, comments=0, forwards=0, days_step=1):

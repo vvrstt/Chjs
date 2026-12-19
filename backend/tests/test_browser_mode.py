@@ -22,6 +22,12 @@ class FakeAnalyzer:
     async def analyze(self, _url):
         return {}
 
+    def in_cooldown(self) -> bool:
+        return False
+
+    def cache_info(self) -> dict[str, int]:
+        return {"size": 0, "maxsize": 0, "ttl_seconds": 0}
+
 
 class FakeTracker:
     def __init__(self, _client):
@@ -43,7 +49,7 @@ def _client(monkeypatch, allow_browser: bool) -> TestClient:
     settings = Settings(
         api_id=1,
         api_hash="0" * 32,
-        telethon_session="session",
+        telethon_sessions=["session"],
         disable_bot=True,
         allow_browser=allow_browser,
     )

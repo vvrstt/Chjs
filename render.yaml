@@ -20,7 +20,7 @@ services:
         sync: false
       - key: API_HASH
         sync: false
-      - key: TELETHON_SESSION
+      - key: TELETHON_SESSIONS
         sync: false
       - key: WEBAPP_URL
         sync: false
