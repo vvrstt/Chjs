@@ -103,7 +103,7 @@ const hintOf = (doc) => doc.getElementById("botNameHint");
 async function main() {
   console.log("# имя совпало с брендом");
   {
-    const hint = hintOf(await bootAndSettle("Ad Ways — проверка каналов"));
+    const hint = hintOf(await bootAndSettle("Ad Ways — аналитика каналов"));
     check("подсказка скрыта", hint.hidden === true);
     check("текста не осталось", hint.textContent === "");
     check("warn-класс не навешен", !hint.classList.contains("brand__botname--warn"));
@@ -129,7 +129,7 @@ async function main() {
     check("видно фактическое имя", /Chjs/.test(text));
     check("сказано, что это имя бота, а не заголовок", /имя бота из BotFather/i.test(text));
     check("подсказан BotFather /setname", /\/setname/.test(text));
-    check("подсказано новое имя", /Ad Ways — проверка каналов/.test(text));
+    check("подсказано новое имя", /Ad Ways — аналитика каналов/.test(text));
     check("warn-класс навешен", hint.classList.contains("brand__botname--warn"));
     check("текст не выглядит сырым HTML", text.indexOf("<") === -1);
   }
